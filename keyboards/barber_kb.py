@@ -1,0 +1,182 @@
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+from datetime import date, timedelta
+
+from handlers.client_handlers import back_to_dates
+
+main_menu_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="📅 Расписание", callback_data="barber_schedule"),
+            InlineKeyboardButton(text="🔒 Занять слот (с улицы / перерыв)", callback_data="barber_blocked_slot")
+        ],
+        [
+            InlineKeyboardButton(text="🏖 Запросить выходной", callback_data="barber_choose_weekend"),
+        ]
+    ]
+)
+
+def get_cancel_booking_by_barber_kb(booking_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="❌ Отменить (Форс-мажор)", callback_data=f"barber_cancel:{booking_id}")]
+        ]
+    )
+
+def get_cancel_reasons_kb(booking_id: int) -> InlineKeyboardMarkup:
+    buttons = [
+        [
+            InlineKeyboardButton(
+                text="🤒 Болезнь мастера",
+                callback_data=f"b_reason:{booking_id}:illness"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="⏳ Сдвиг расписания / накладка",
+                callback_data=f"b_reason:{booking_id}:schedule"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="🛠 Форс-мажор / сбой",
+                callback_data=f"b_reason:{booking_id}:force_majeure"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="⬅️ Назад",
+                callback_data=f"b_back:{booking_id}"
+            )
+        ],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+RU_WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+
+
+def get_barber_dates_kb(week_offset: int = 0) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    today = date.today()
+
+    current_monday = today - timedelta(days=today.weekday())
+
+    target_monday = current_monday + timedelta(weeks=week_offset)
+
+    for i in range(7):
+        day = target_monday + timedelta(days=i)
+
+        if day < today:
+            continue
+
+        day_str = day.strftime("%Y-%m-%d")
+        day_month = day.strftime("%d.%m")
+        weekday = RU_WEEKDAYS[day.weekday()]
+
+        if day == today:
+            label = f"Сегодня ({day_month})"
+        elif day == today + timedelta(days=1):
+            label = f"Завтра ({day_month})"
+        else:
+            label = f"{day_month} ({weekday})"
+
+        builder.row(
+            InlineKeyboardButton(
+                text=f"📅 {label}",
+                callback_data=f"select_date:{day_str}",
+            )
+        )
+
+    nav_buttons = []
+    if week_offset > 0:
+        nav_buttons.append(
+            InlineKeyboardButton(
+                text="⬅️ Пред. неделя",
+                callback_data=f"dates_page:{week_offset - 1}",
+            )
+        )
+    if week_offset < 3:
+        nav_buttons.append(
+            InlineKeyboardButton(
+                text="След. неделя ➡️",
+                callback_data=f"dates_page:{week_offset + 1}",
+            )
+        )
+
+    if nav_buttons:
+        builder.row(*nav_buttons)
+
+    builder.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_main_menu"))
+
+    return builder.as_markup()
+
+back_to_schedule_dates_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⬅️ Назад к выбру даты", callback_data="barber_schedule"),
+        ]
+    ]
+)
+
+def get_schedule_day_kb(appointments: list) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+
+    for app in appointments:
+        time_str = app.appointment_date.strftime("%H:%M")
+        builder.row(
+            InlineKeyboardButton(
+                text=f"❌ Отменить #{app.id} ({time_str})",
+                callback_data=f"barber_cancel:{app.id}"
+            )
+        )
+
+    builder.row(
+        InlineKeyboardButton(
+            text="⬅️ Назад к выбору даты",
+            callback_data="barber_schedule"
+        )
+    )
+    return builder.as_markup()
+
+get_reason_for_weekend_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🤒 Плохое самочувствие / болезнь", callback_data="weekend_reason:sick"),
+            InlineKeyboardButton(text="🏠 Семейные обстоятельства", callback_data="weekend_reason:family")
+        ],
+        [
+            InlineKeyboardButton(text="📚 Учёба", callback_data="weekend_reason:study"),
+            InlineKeyboardButton(text="☕️ Личные дела / отгул", callback_data="weekend_reason:personal")
+        ],
+        [
+            InlineKeyboardButton(text="⬅️ Назад к выбору даты", callback_data="barber_choose_weekend")
+        ]
+    ]
+)
+
+back_to_dates_or_schedule_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⬅️ Назад к выбору даты", callback_data="barber_choose_weekend"),
+            InlineKeyboardButton(text="📅 Перейти к просмотру расписания", callback_data="barber_schedule")
+        ]
+    ]
+)
+
+confirm_weekend_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="✅ Отправить заявку", callback_data="confirm_weekend"),
+            InlineKeyboardButton(text="❌ Отменить заявку", callback_data="cancel_weekend")
+        ]
+    ]
+)
+
+back_to_main_menu_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🏠 Главное меню", callback_data="main_menu")
+        ]
+    ]
+)

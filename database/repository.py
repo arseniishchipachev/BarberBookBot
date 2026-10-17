@@ -1,11 +1,11 @@
+from aiohttp import request
 from sqlalchemy import select, func
 from datetime import date
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from database.models import Barber, Service, ServiceCategory, Appointment, User
-from .dto import BarberDTO, BookingDTO, ServiceDTO, UserDTO
-
+from database.models import Barber, Service, ServiceCategory, Appointment, User, Schedule, WeekendRequest, RequestStatus
+from .dto import BarberDTO, BookingDTO, ServiceDTO, UserDTO, WeekendRequestDTO
 
 class BarberRepository:
     def __init__(self, session: AsyncSession):
@@ -24,13 +24,14 @@ class BarberRepository:
                 description=b.description or "",
                 number=b.phone,
                 is_available=b.is_available,
+                user_id=b.user_id
             )
             for b in barbers
         ]
 
     async def get_barber_by_id(self, barber_id: int) -> BarberDTO | None:
         """Получить мастера по его ID."""
-        barber = await self.session.get(Barber, barber_id)
+        barber: Barber | None = await self.session.get(Barber, barber_id)
         if not barber:
             return None
 
@@ -40,10 +41,26 @@ class BarberRepository:
             description=barber.description or "",
             number=barber.phone,
             is_available=barber.is_available,
+            user_id=barber.user_id
         )
 
-    async def add_booking(self, booking: BookingDTO) -> bool:
-        """Сохранить бронирование в таблицу appointments."""
+    async def get_by_user_id(self, user_id: int) -> BarberDTO | None:
+        stmt = select(Barber).where(Barber.user_id == user_id)
+        barber: Barber | None = await self.session.scalar(stmt)
+        if not barber:
+            return None
+
+        return BarberDTO(
+            id=barber.id,
+            name=barber.full_name,
+            description=barber.description or "",
+            number=barber.phone,
+            is_available=barber.is_available,
+            user_id=barber.user_id
+        )
+
+    async def add_booking(self, booking: BookingDTO) -> int:
+        """Сохранить бронирование в таблицу appointments и вернуть его ID."""
         new_appointment = Appointment(
             user_id=booking.user_id,
             barber_id=booking.barber_id,
@@ -53,7 +70,59 @@ class BarberRepository:
         )
         self.session.add(new_appointment)
         await self.session.flush()
-        return True
+        return new_appointment.id
+
+    async def create_weekend_request(self, barber_id: int, target_date: date, reason: str | None) -> WeekendRequestDTO:
+        new_request = WeekendRequest(
+            barber_id=barber_id,
+            date=target_date,
+            reason_weekend=reason,
+            request_status=RequestStatus.PENDING
+        )
+        self.session.add(new_request)
+        await self.session.flush()
+
+        return WeekendRequestDTO(
+                id=new_request.id,
+                barber_id=new_request.barber_id,
+                date=new_request.date,
+                reason_weekend=new_request.reason_weekend,
+                request_status=new_request.request_status.value
+        )
+
+    async def approve_weekend_request(self, request_id: int) -> WeekendRequest | None:
+        weekend_request = await self.session.get(WeekendRequest, request_id)
+        if weekend_request is None or weekend_request.request_status != RequestStatus.PENDING:
+            return None
+
+        weekend_request.request_status = RequestStatus.CONFIRMED
+
+        schedule = await self.session.scalar(
+            select(Schedule).where(
+                Schedule.barber_id == weekend_request.barber_id,
+                Schedule.date == weekend_request.date,
+            )
+        )
+        if schedule is None:
+            self.session.add(
+                Schedule(
+                    barber_id=weekend_request.barber_id,
+                    date=weekend_request.date,
+                    is_working_day=False,
+                )
+            )
+        else:
+            schedule.is_working_day = False
+
+        return weekend_request
+
+    async def get_schedule_for_date(self, barber_id: int, target_date: date) -> Schedule | None:
+        """Получить график мастера на конкретный день."""
+        stmt = (
+            select(Schedule).where(Schedule.barber_id == barber_id, Schedule.date == target_date)
+        )
+        return await self.session.scalar(stmt)
+
 
     async def get_user_bookings(self, user_id: int):
         """Возвращает список активных записей пользователя вместе с инфой о мастере и услуге."""
@@ -163,7 +232,7 @@ class UserRepository:
 
     async def get_by_id(self, tg_id: int) -> UserDTO | None:
         """Поиск пользователя по Telegram ID."""
-        user = await self.session.get(User, tg_id)
+        user: User | None = await self.session.get(User, tg_id)
         if not user:
             return None
         return UserDTO(
@@ -180,7 +249,7 @@ class UserRepository:
         Получает пользователя из БД. Если его нет — регистрирует.
         Если имя изменилось в Telegram — обновляет его.
         """
-        user = await self.session.get(User, tg_id)
+        user: User | None = await self.session.get(User, tg_id)
 
         if not user:
             user = User(
@@ -190,19 +259,21 @@ class UserRepository:
             )
             self.session.add(user)
             await self.session.flush()
+            await self.session.refresh(user)
         else:
-            # Актуализируем имя, если юзер сменил его в профиле Telegram
             if user.full_name != full_name:
                 user.full_name = full_name
             if phone and not user.phone:
                 user.phone = phone
             await self.session.flush()
 
+        assert user is not None
+
         return UserDTO(
             id=user.id,
             full_name=user.full_name,
             phone=user.phone,
-            created_at=user.created_at,
+            created_at=user.created_at
         )
 
     async def update_phone(self, tg_id: int, phone: str) -> bool:

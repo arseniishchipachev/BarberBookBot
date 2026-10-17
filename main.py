@@ -2,12 +2,15 @@ import asyncio
 import logging
 from aiogram import Bot, Dispatcher
 from config import config
-from handlers.user_handlers import user_private_router
+from handlers.admin_handlers import admin_router
+from handlers.barber_handlers import barber_router
+from handlers.client_handlers import user_private_router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 
 from database.database import async_session_maker
 from middlewares.db import DbSessionMiddleware
+from middlewares.role import RoleFilterMiddleware
 
 logging.basicConfig(level=logging.INFO)
 
@@ -15,7 +18,10 @@ bot = Bot(token=config.tg_bot.token, default=DefaultBotProperties(parse_mode=Par
 dp = Dispatcher()
 
 dp.update.outer_middleware(DbSessionMiddleware(session_pool=async_session_maker))
+dp.update.middleware(RoleFilterMiddleware())
 dp.include_router(user_private_router)
+dp.include_router(barber_router)
+dp.include_router(admin_router)
 
 async def main():
     print('Бот успешно запущен!')

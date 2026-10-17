@@ -7,11 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.dto import BookingDTO
 from database.repository import BarberRepository, ServiceRepository, UserRepository
 from handlers.states import BookingState
-from keyboards.reply_keyboard import main_kb as reply_main_kb
-from keyboards.inlinekeyboards import main_menu_kb as inline_main_kb
-from keyboards.inlinekeyboards import services_kb as inline_services_kb
-from keyboards.inlinekeyboards import show_info_kb as inline_show_info_kb
-from keyboards.inlinekeyboards import (
+from keyboards.client_kb import client_reply_main_kb
+from keyboards.client_kb import main_menu_kb as inline_main_kb
+from keyboards.client_kb import services_kb as inline_services_kb
+from keyboards.client_kb import show_info_kb as inline_show_info_kb
+from keyboards.barber_kb import get_cancel_booking_by_barber_kb
+from keyboards.client_kb import (
     get_barber_kb,
     get_services_kb,
     get_final_booking_kb,
@@ -37,7 +38,7 @@ async def command_start(message: types.Message, session: AsyncSession):
         "👋 Привет! Я BarberBook Bot — твой личный помощник для быстрой записи на стрижку и уход.\n\n"
         "Здесь ты можешь выбрать своего мастера, определиться с услугой и занять удобное время всего за пару кликов.\n\n"
         "👇 Нажми кнопку ниже, чтобы начать!",
-        reply_markup=reply_main_kb
+        reply_markup=client_reply_main_kb
     )
 
 
@@ -229,10 +230,22 @@ async def process_date_selected(callback: types.CallbackQuery, state: FSMContext
     target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
 
     barber_repo = BarberRepository(session)
+
+    schedule = await barber_repo.get_schedule_for_date(barber_id, target_date)
+
+    if not schedule or not schedule.is_working_day:
+        await callback.answer(
+            "😴 У мастера в этот день выходной! Пожалуйста, выберите другую дату.",
+            show_alert=True
+        )
+        return
+
     booked_slots = await barber_repo.get_booking_slots(barber_id, target_date)
 
     await callback.message.edit_text(
-        text=f"Выбрана дата: <b>{target_date.strftime('%d.%m.%Y')}</b>\nВыберите свободное время:",
+        text=f"Выбрана дата: <b>{target_date.strftime('%d.%m.%Y')}</b>\n"
+             f"Рабочие часы мастера: {schedule.start_time.strftime('%H:%M')} - {schedule.end_time.strftime('%H:%M')}\n\n"
+             f"Выберите свободное время:",
         reply_markup=get_time_slots_kb(booked_slots)
     )
     await state.set_state(BookingState.choosing_time)
@@ -292,12 +305,33 @@ async def confirm_booking(callback: types.CallbackQuery, state: FSMContext, sess
         service_id=user_data["service_id"],
         date_time=booking_dt
     )
-    await barber_repo.add_booking(booking_dto)
+    created_booking = await barber_repo.add_booking(booking_dto)
 
     await callback.message.edit_text(
         text=f"🎉 <b>Вы успешно записаны!</b>\n\nЖдем вас {booking_dt.strftime('%d.%m.%Y в %H:%M')}.",
         reply_markup=None
     )
+
+    barber = await barber_repo.get_barber_by_id(user_data["barber_id"])
+
+    client_name = callback.from_user.full_name
+    client_username = f"@{callback.from_user.username}" if callback.from_user.username else "без username"
+    date_str = booking_dt.strftime('%d.%m.%Y в %H:%M')
+
+    barber_text = (
+        f"🔔 <b>Новая запись!</b>\n\n"
+        f"👤 Клиент: {client_name} ({client_username})\n"
+        f"🕒 Время: {date_str}\n"
+        f"✂️ ID услуги: {user_data['service_id']}\n"
+    )
+
+    if barber and barber.user_id:
+        await callback.bot.send_message(
+            chat_id=barber.user_id,
+            text=barber_text,
+            reply_markup=get_cancel_booking_by_barber_kb(booking_id=created_booking)
+        )
+
     await state.clear()
     await callback.answer()
 

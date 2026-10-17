@@ -5,7 +5,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 def get_admin_ids() -> list[int]:
-    raw_ids = os.getenv("ADMIN_IDS") or ""
+    raw_ids = os.getenv("ADMINS_ID") or ""
+    if not raw_ids:
+        raise RuntimeError("ADMIN_ID не задан в .env")
     return [int(x) for x in raw_ids.split(",") if x.isdigit()]
 
 @dataclass
@@ -22,7 +24,7 @@ class DbConfig:
 
 @dataclass
 class TgBot:
-    token: str = os.getenv("BOT_TOKEN")
+    token: str = field(default_factory=lambda: os.environ["BOT_TOKEN"])
     admin_ids: list[int] = field(default_factory=get_admin_ids)
 @dataclass
 class Config:
