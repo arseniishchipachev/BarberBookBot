@@ -3,6 +3,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.dto import BarberDTO, ServiceDTO
 from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
+from utils.clock import now_local, today_local
 
 
 WORKING_HOURS = [f"{hour:02d}:00" for hour in range(10, 22)]
@@ -111,8 +112,7 @@ RU_WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
 def get_dates_kb(week_offset: int = 0) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    today = date.today()
-
+    today = today_local()
     start_day = today + timedelta(days=week_offset * 7)
 
     for i in range(5):

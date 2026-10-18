@@ -1,6 +1,7 @@
 import os
 from dataclasses import dataclass, field
 from dotenv import load_dotenv
+from zoneinfo import ZoneInfo
 
 load_dotenv()
 
@@ -33,3 +34,4 @@ class Config:
 
 
 config = Config(tg_bot=TgBot(),db=DbConfig())
+TIMEZONE = ZoneInfo(os.getenv("TIMEZONE", "Europe/Moscow"))

@@ -1,5 +1,6 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from utils.clock import now_local, today_local
 from datetime import date, timedelta
 
 
@@ -57,7 +58,7 @@ RU_WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
 def get_barber_dates_kb(week_offset: int = 0) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    today = date.today()
+    today = today_local()
 
     current_monday = today - timedelta(days=today.weekday())
 
