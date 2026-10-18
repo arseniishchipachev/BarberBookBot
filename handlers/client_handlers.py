@@ -1,13 +1,15 @@
-from datetime import datetime
+from datetime import datetime, date
 from aiogram import types, Router, F
 from aiogram.filters import CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from sqlalchemy.ext.asyncio import AsyncSession
+from utils.clock import now_local
+from utils.clock import today_local
 
 from database.dto import BookingDTO
 from database.repository import BarberRepository, ServiceRepository, UserRepository
 from handlers.states import BookingState
-from keyboards.client_kb import client_reply_main_kb
+from keyboards.client_kb import client_reply_main_kb, WORKING_HOURS
 from keyboards.client_kb import main_menu_kb as inline_main_kb
 from keyboards.client_kb import services_kb as inline_services_kb
 from keyboards.client_kb import show_info_kb as inline_show_info_kb
@@ -26,6 +28,15 @@ from keyboards.client_kb import (
 
 user_private_router = Router()
 
+async def get_unavailable_slots(barber_repo: BarberRepository, barber_id: int, target_date: date) -> list[str]:
+    """Слоты, на которые нельзя записаться: уже занятые и (если дата — сегодня) уже прошедшие."""
+    unavailable = await barber_repo.get_booking_slots(barber_id, target_date)
+
+    if target_date == today_local():
+        current_time = now_local().strftime("%H:%M")
+        unavailable += [slot for slot in WORKING_HOURS if slot <= current_time]
+
+    return unavailable
 
 @user_private_router.message(CommandStart())
 async def command_start(message: types.Message, session: AsyncSession):
@@ -240,7 +251,14 @@ async def process_date_selected(callback: types.CallbackQuery, state: FSMContext
         )
         return
 
-    booked_slots = await barber_repo.get_booking_slots(barber_id, target_date)
+    unavailable_slots = await get_unavailable_slots(barber_repo, barber_id, target_date)
+
+    if all(slot in unavailable_slots for slot in WORKING_HOURS):
+        await callback.answer(
+            "😔 На этот день свободного времени не осталось. Пожалуйста, выберите другую дату.",
+            show_alert=True
+        )
+        return
 
     if schedule is not None and schedule.start_time and schedule.end_time:
         work_hours = f"{schedule.start_time:%H:%M} - {schedule.end_time:%H:%M}"
@@ -251,7 +269,7 @@ async def process_date_selected(callback: types.CallbackQuery, state: FSMContext
         text=f"Выбрана дата: <b>{target_date.strftime('%d.%m.%Y')}</b>\n"
              f"Рабочие часы мастера: {work_hours}\n\n"
              f"Выберите свободное время:",
-        reply_markup=get_time_slots_kb(booked_slots)
+        reply_markup=get_time_slots_kb(unavailable_slots)
     )
     await state.set_state(BookingState.choosing_time)
     await callback.answer()
@@ -303,6 +321,18 @@ async def confirm_booking(callback: types.CallbackQuery, state: FSMContext, sess
 
     booking_dt = datetime.strptime(user_data["booking_datetime"], "%Y-%m-%d %H:%M")
 
+    if booking_dt <= now_local():
+        unavailable_slots = await get_unavailable_slots(
+            barber_repo, user_data["barber_id"], booking_dt.date()
+        )
+        await callback.message.edit_text(
+            text="⏰ Это время уже прошло. Выберите другое:",
+            reply_markup=get_time_slots_kb(unavailable_slots)
+        )
+        await state.set_state(BookingState.choosing_time)
+        await callback.answer()
+        return
+
     booking_dto = BookingDTO(
         id=0,
         user_id=callback.from_user.id,
@@ -314,7 +344,7 @@ async def confirm_booking(callback: types.CallbackQuery, state: FSMContext, sess
 
     if created_booking is None:
         target_date = datetime.strptime(user_data["selected_date"], "%Y-%m-%d").date()
-        booked_slots = await barber_repo.get_booking_slots(user_data["barber_id"], target_date)
+        booked_slots = await get_unavailable_slots(barber_repo, user_data["barber_id"], target_date)
         await callback.message.edit_text(
             text="😔 Это время только что заняли. Выберите другое",
             reply_markup=get_time_slots_kb(booked_slots)
