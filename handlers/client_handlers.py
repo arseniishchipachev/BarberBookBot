@@ -233,7 +233,7 @@ async def process_date_selected(callback: types.CallbackQuery, state: FSMContext
 
     schedule = await barber_repo.get_schedule_for_date(barber_id, target_date)
 
-    if not schedule or not schedule.is_working_day:
+    if schedule is not None and not schedule.is_working_day:
         await callback.answer(
             "😴 У мастера в этот день выходной! Пожалуйста, выберите другую дату.",
             show_alert=True
@@ -242,9 +242,14 @@ async def process_date_selected(callback: types.CallbackQuery, state: FSMContext
 
     booked_slots = await barber_repo.get_booking_slots(barber_id, target_date)
 
+    if schedule is not None and schedule.start_time and schedule.end_time:
+        work_hours = f"{schedule.start_time:%H:%M} - {schedule.end_time:%H:%M}"
+    else:
+        work_hours = "10:00 - 22:00"
+
     await callback.message.edit_text(
         text=f"Выбрана дата: <b>{target_date.strftime('%d.%m.%Y')}</b>\n"
-             f"Рабочие часы мастера: {schedule.start_time.strftime('%H:%M')} - {schedule.end_time.strftime('%H:%M')}\n\n"
+             f"Рабочие часы мастера: {work_hours}\n\n"
              f"Выберите свободное время:",
         reply_markup=get_time_slots_kb(booked_slots)
     )
@@ -306,6 +311,17 @@ async def confirm_booking(callback: types.CallbackQuery, state: FSMContext, sess
         date_time=booking_dt
     )
     created_booking = await barber_repo.add_booking(booking_dto)
+
+    if created_booking is None:
+        target_date = datetime.strptime(user_data["selected_date"], "%Y-%m-%d").date()
+        booked_slots = await barber_repo.get_booking_slots(user_data["barber_id"], target_date)
+        await callback.message.edit_text(
+            text="😔 Это время только что заняли. Выберите другое",
+            reply_markup=get_time_slots_kb(booked_slots)
+        )
+        await state.set_state(BookingState.choosing_time)
+        await callback.answer()
+        return
 
     await callback.message.edit_text(
         text=f"🎉 <b>Вы успешно записаны!</b>\n\nЖдем вас {booking_dt.strftime('%d.%m.%Y в %H:%M')}.",

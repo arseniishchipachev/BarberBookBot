@@ -2,7 +2,6 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from datetime import date, timedelta
 
-from handlers.client_handlers import back_to_dates
 
 main_menu_kb = InlineKeyboardMarkup(
     inline_keyboard=[

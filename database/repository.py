@@ -3,8 +3,9 @@ from sqlalchemy import select, func
 from datetime import date
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.exc import IntegrityError
 
-from database.models import Barber, Service, ServiceCategory, Appointment, User, Schedule, WeekendRequest, RequestStatus
+from database.models import Barber, Service, ServiceCategory, Appointment, User, Schedule, WeekendRequest, RequestStatus, AppointmentStatus
 from .dto import BarberDTO, BookingDTO, ServiceDTO, UserDTO, WeekendRequestDTO
 
 class BarberRepository:
@@ -59,18 +60,22 @@ class BarberRepository:
             user_id=barber.user_id
         )
 
-    async def add_booking(self, booking: BookingDTO) -> int:
+    async def add_booking(self, booking: BookingDTO) -> int | None:
         """Сохранить бронирование в таблицу appointments и вернуть его ID."""
         new_appointment = Appointment(
             user_id=booking.user_id,
             barber_id=booking.barber_id,
             service_id=booking.service_id,
             appointment_date=booking.date_time,
-            status="confirmed",
+            status=AppointmentStatus.CONFIRMED,
         )
-        self.session.add(new_appointment)
-        await self.session.flush()
-        return new_appointment.id
+        try:
+            async with self.session.begin_nested():
+                self.session.add(new_appointment)
+                await self.session.flush()
+                return new_appointment.id
+        except IntegrityError:
+            return None
 
     async def create_weekend_request(self, barber_id: int, target_date: date, reason: str | None) -> WeekendRequestDTO:
         new_request = WeekendRequest(
@@ -141,6 +146,7 @@ class BarberRepository:
         stmt = (
             select(Appointment.appointment_date).where(
                 Appointment.barber_id == barber_id,
+                Appointment.status.in_([AppointmentStatus.CONFIRMED, AppointmentStatus.BLOCKED]),
                 func.date(Appointment.appointment_date) == target_date
             )
         )

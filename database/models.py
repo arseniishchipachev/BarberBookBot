@@ -1,6 +1,6 @@
 from enum import StrEnum
 
-from sqlalchemy import BigInteger, Boolean, String, ForeignKey, DateTime, func, Enum, Date, Time, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, String, ForeignKey, DateTime, func, Enum, Date, Time, UniqueConstraint, Index,  text
 from sqlalchemy.orm import Mapped, relationship, mapped_column
 from datetime import datetime, date, time
 from database.database import Base
@@ -104,6 +104,7 @@ class WeekendRequest(Base):
 
 class Appointment(Base):
     __tablename__ = 'appointments'
+    __table_args__ = (Index("uq_appointments_barber_date_active","barber_id", "appointment_date",unique=True, postgresql_where=text("status in ('CONFIRMED', 'BLOCKED')")),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
 

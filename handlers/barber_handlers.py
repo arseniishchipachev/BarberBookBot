@@ -141,12 +141,12 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
 
     schedule = await barber_repo.get_schedule_for_date(barber.id, selected_date)
 
-    if not schedule or not schedule.is_working_day:
+    if schedule is not None and not schedule.is_working_day:
         await state.clear()
         await callback.message.edit_text(
             text=f"<b>📅 Расписание на {formatted_date}</b>\n\n"
                  f"🏖 <b>У тебя в этот день выходной.</b>",
-            reply_mark= back_to_schedule_dates_kb
+            reply_markup= back_to_schedule_dates_kb
         )
         await callback.answer()
         return
@@ -165,7 +165,10 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
     result = await session.scalars(stmt)
     appointments: list[Appointment] = list(result.all())
 
-    work_hours = f"{schedule.start_time.strftime('%H:%M')} - {schedule.end_time.strftime('%H:%M')}"
+    if schedule is not None and schedule.start_time and schedule.end_time:
+        work_hours = f"{schedule.start_time:%H:%M} - {schedule.end_time:%H:%M}"
+    else:
+        work_hours = "10:00 - 22:00"
     text_lines = [
         f"<b>📅 Расписание на {formatted_date}:</b>",
         f"⏰ Смена: <b>{work_hours}</b>\n"
