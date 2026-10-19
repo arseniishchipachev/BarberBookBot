@@ -2,7 +2,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from utils.clock import now_local, today_local
 from datetime import date, timedelta
-
+from services.slots import WORKING_HOURS
 
 main_menu_kb = InlineKeyboardMarkup(
     inline_keyboard=[
@@ -177,6 +177,55 @@ back_to_main_menu_kb = InlineKeyboardMarkup(
     inline_keyboard=[
         [
             InlineKeyboardButton(text="🏠 Главное меню", callback_data="main_menu")
+        ]
+    ]
+)
+
+def get_time_slots_for_block_kb(booked_slots: list[str]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    free_slots = [slot for slot in WORKING_HOURS if slot not in booked_slots]
+
+    for slot in free_slots:
+        builder.add(InlineKeyboardButton(text=f"🕒 {slot}", callback_data=f"select_time:{slot}"))
+
+    builder.adjust(3)
+    builder.row(InlineKeyboardButton(text="⬅️ Выбрать другой день", callback_data="barber_blocked_slot"))
+    return builder.as_markup()
+
+def get_reason_for_blocked_slots_kb(target_date: str) -> InlineKeyboardMarkup:
+    buttons = [
+        [
+            InlineKeyboardButton(
+                text="🚶‍♂️ Клиент с улицы",
+                callback_data="reason_for_blocked:client"
+            ),
+            InlineKeyboardButton(
+                text="☕️ Перерыв / Обед",
+                callback_data="reason_for_blocked:break"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="🛠 Технический блок",
+                callback_data="reason_for_blocked:tech"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="⬅️ Выбрать другое время",
+                callback_data=f"select_date:{target_date}"
+            )
+        ],
+    ]
+    return InlineKeyboardMarkup(
+        inline_keyboard=buttons
+    )
+
+final_blocked_slot_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text='✅ Подтвердить блокировку', callback_data='confirm_blocked'),
+            InlineKeyboardButton(text='❌ Отменить блокировку', callback_data='cancel_blocked')
         ]
     ]
 )

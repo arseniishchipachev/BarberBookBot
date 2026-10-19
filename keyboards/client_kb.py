@@ -4,9 +4,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.dto import BarberDTO, ServiceDTO
 from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
 from utils.clock import now_local, today_local
-
-
-WORKING_HOURS = [f"{hour:02d}:00" for hour in range(10, 22)]
+from services.slots import WORKING_HOURS
 
 main_menu_kb = InlineKeyboardMarkup(
     inline_keyboard=[

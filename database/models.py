@@ -25,6 +25,11 @@ class RequestStatus(StrEnum):
     CANCELED = 'canceled'
     PENDING = 'pending'
 
+class BlockReason(StrEnum):
+    CLIENT = 'client'
+    TECH = 'tech'
+    BREAK = 'break'
+
 class User(Base):
     __tablename__ = 'users'
 
@@ -114,6 +119,7 @@ class Appointment(Base):
 
     appointment_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     status: Mapped[AppointmentStatus] = mapped_column(Enum(AppointmentStatus), default=AppointmentStatus.CONFIRMED)
+    block_reason: Mapped[BlockReason] = mapped_column(Enum(BlockReason), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     user: Mapped["User"] = relationship(back_populates="appointments")

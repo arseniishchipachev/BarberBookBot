@@ -1,7 +1,8 @@
 from aiogram import Router, F
 from config import config
 
-from database.models import Appointment, Schedule, RequestStatus
+from database.models import Appointment, Schedule, RequestStatus, BlockReason
+from services.slots import get_unavailable_slots, WORKING_HOURS, now_local
 from filters.role import BarberFilter
 from aiogram.filters import CommandStart, StateFilter
 from aiogram import types
@@ -12,10 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from database.repository import BarberRepository
 from datetime import datetime
-from handlers.states import BarberScheduledState, BarberWeekendState
+from handlers.states import BarberScheduledState, BarberWeekendState, BarberBlockedSlotsState
 from keyboards.barber_kb import main_menu_kb, get_cancel_reasons_kb, get_barber_dates_kb, back_to_schedule_dates_kb, \
     get_schedule_day_kb, get_reason_for_weekend_kb, back_to_dates_or_schedule_kb, confirm_weekend_kb, \
-    back_to_main_menu_kb
+    back_to_main_menu_kb, get_time_slots_for_block_kb, get_reason_for_blocked_slots_kb, final_blocked_slot_kb
 from keyboards.admin_kb import admin_weekend_request_kb
 
 barber_router = Router(name='barber')
@@ -289,7 +290,7 @@ async def confirm_creation_weekend(callback: types.CallbackQuery, state: FSMCont
 
     await callback.message.edit_text(
         text="🎉 Заявка успешно создана!\n\n"
-             "Ожидайте подтверждения администратором",
+             "Ожидай подтверждения администратором",
         reply_markup=back_to_main_menu_kb
     )
 
@@ -310,6 +311,155 @@ async def confirm_creation_weekend(callback: types.CallbackQuery, state: FSMCont
 async def cancel_creation_weekend(callback: types.CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         text='❌ <b>Заявка отменена.</b>',
+        reply_markup=back_to_main_menu_kb
+    )
+    await state.clear()
+    await callback.answer()
+
+@barber_router.callback_query(F.data == 'barber_blocked_slot')
+async def choosing_date_for_blocked_slot(callback: types.CallbackQuery, state: FSMContext):
+    await state.set_state(BarberBlockedSlotsState.choosing_date)
+    await callback.message.edit_text(
+        text='📅 Выбери дату, когда ты хочешь заблокировать слот',
+        reply_markup=get_barber_dates_kb()
+    )
+    await callback.answer()
+
+@barber_router.callback_query(BarberBlockedSlotsState.choosing_date,BarberBlockedSlotsState.choosing_reason, F.data.startswith('select_date:'))
+async def choosing_slot_for_blocked(callback: types.CallbackQuery, state: FSMContext, session: AsyncSession):
+    date_str = callback.data.split(':')[1]
+    barber_repo = BarberRepository(session)
+    barber = await barber_repo.get_by_user_id(callback.from_user.id)
+
+    if not barber:
+        await callback.answer("Профиль мастера не найден.", show_alert=True)
+        return
+
+    target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+    schedule = await barber_repo.get_schedule_for_date(barber.id, target_date)
+    unavailable_slots = await get_unavailable_slots(barber_repo, barber.id, target_date)
+
+    if schedule is not None and not schedule.is_working_day:
+        await callback.answer(
+            "😴 У тебя в этот день выходной! Пожалуйста, выбери другую дату.",
+            show_alert=True
+        )
+        return
+
+    if all(slot in unavailable_slots for slot in WORKING_HOURS):
+        await callback.answer(
+            "😔 На этот день свободного времени не осталось. Пожалуйста, выберите другую дату.",
+            show_alert=True
+        )
+        return
+
+    await state.update_data(selected_date=date_str)
+    await state.set_state(BarberBlockedSlotsState.choosing_time)
+
+    await callback.message.edit_text(
+        text=f"🕒 <b>Блокировка рабочего времени</b>\n\n"
+             f"Выбери тайм-слот, который нужно закрыть для онлайн-записи.\n"
+             f"Ты можешь заблокировать один час.\n\n"
+             f"📅 <b>Выбранная дата:</b> {target_date.strftime('%d.%m.%Y')}\n\n"
+             f"👇 <b>Нажми на свободное время для блокировки:</b>",
+        reply_markup=get_time_slots_for_block_kb(unavailable_slots)
+    )
+    await callback.answer()
+
+@barber_router.callback_query(BarberBlockedSlotsState.choosing_time, F.data.startswith('select_time:'))
+async def choosing_reason_for_blocked(callback: types.CallbackQuery, state: FSMContext):
+    blocked_slot = callback.data.split(':', 1)[1]
+    user_data = await state.get_data()
+    target_date = datetime.strptime(user_data['selected_date'], "%Y-%m-%d").date()
+    await state.update_data(selected_slot=blocked_slot)
+
+    await state.set_state(BarberBlockedSlotsState.choosing_reason)
+    await callback.message.edit_text(
+        text=f'❓<b> Укажи причину блокировки времени</b>\n\n'
+             f'Выбери, для чего необходимо закрыть этот тайм-слот. Информация зафиксируется в системе.\n\n'
+             f'🕒 <b>Блокируемое время:</b> {blocked_slot}\n'
+             f'📅 <b>Дата:</b> {target_date.strftime('%d.%m.%Y')}\n\n'
+             f'👇 Выбери причину:',
+        reply_markup=get_reason_for_blocked_slots_kb(user_data['selected_date'])
+    )
+    await callback.answer()
+
+REASON_MAP = {
+    'client':'‍🚶‍♂️ Клиент с улицы',
+    'break':'☕️ Перерыв / Обед',
+    'tech':'🛠 Технический блок'
+}
+@barber_router.callback_query(BarberBlockedSlotsState.choosing_reason, F.data.startswith('reason_for_blocked:'))
+async def get_reason_for_blocked_slots(callback: types.CallbackQuery, state: FSMContext):
+    reason = callback.data.split(":")[1]
+    reason_str = REASON_MAP.get(reason)
+    user_data = await state.get_data()
+    target_date = datetime.strptime(user_data['selected_date'], "%Y-%m-%d").date()
+    await state.update_data(selected_reason=reason)
+
+    await state.set_state(BarberBlockedSlotsState.confirm_blocked_slot)
+    await callback.message.edit_text(
+        text=f'✨ <b>Детали блокировки:</b>\n\n'
+             f"📅 <b>Дата:</b> {target_date.strftime('%d.%m.%Y')}\n"
+             f"🕒 <b>Время:</b> {user_data['selected_slot']}\n"
+             f'❓ <b>Причина:</b> {reason_str}\n\n'
+             f'👇 Всё верно? Заблокируй слот:',
+        reply_markup=final_blocked_slot_kb
+    )
+    await callback.answer()
+
+@barber_router.callback_query(BarberBlockedSlotsState.confirm_blocked_slot, F.data == "confirm_blocked")
+async def confirm_blocked_slot(callback: types.CallbackQuery, state: FSMContext, session: AsyncSession):
+    user_data = await state.get_data()
+    reason = BlockReason(user_data["selected_reason"])
+
+    slot_datetime = datetime.strptime(
+        f"{user_data['selected_date']} {user_data['selected_slot']}",
+        "%Y-%m-%d %H:%M"
+    )
+
+    barber_repo = BarberRepository(session)
+    barber = await barber_repo.get_by_user_id(callback.from_user.id)
+    if barber is None:
+        await callback.answer("Профиль мастера не найден.", show_alert=True)
+        return
+
+    if slot_datetime <= now_local():
+        unavailable_slots = await get_unavailable_slots(barber_repo, barber.id, slot_datetime.date())
+        await callback.message.edit_text(
+            text="⏰ Это время уже прошло. Выбери другое:",
+            reply_markup=get_time_slots_for_block_kb(unavailable_slots)
+        )
+        await state.set_state(BarberBlockedSlotsState.choosing_time)
+        await callback.answer()
+        return
+
+    blocked_id = await barber_repo.block_slot(barber.id, slot_datetime, reason)
+    if blocked_id is None:
+        unavailable_slots = await get_unavailable_slots(barber_repo, barber.id, slot_datetime.date())
+        await callback.message.edit_text(
+            text="😔 Это время только что заняли. Выбери другое:",
+            reply_markup=get_time_slots_for_block_kb(unavailable_slots)
+        )
+        await state.set_state(BarberBlockedSlotsState.choosing_time)
+        await callback.answer()
+        return
+
+    await callback.message.edit_text(
+        text="🎉 <b>Слот успешно заблокирован!</b>\n\n"
+             f"📅 <b>Дата:</b> {slot_datetime:%d.%m.%Y}\n"
+             f"🕒 <b>Время:</b> {slot_datetime:%H:%M}\n"
+             f"❓ <b>Причина:</b> {REASON_MAP[user_data['selected_reason']]}",
+        reply_markup=back_to_main_menu_kb
+    )
+    await state.clear()
+    await callback.answer()
+
+@barber_router.callback_query(BarberBlockedSlotsState.confirm_blocked_slot, F.data == "cancel_blocked")
+async def cancel_blocked_slot(callback: types.CallbackQuery, state: FSMContext):
+    await callback.message.edit_text(
+        text='⚠️ <b>Блокировка отменена!</b>\n\n'
+             '👇 <b>Перейди в главное меню, для выбора действия:</b>',
         reply_markup=back_to_main_menu_kb
     )
     await state.clear()

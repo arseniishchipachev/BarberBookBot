@@ -1,11 +1,12 @@
 from aiohttp import request
 from sqlalchemy import select, func
-from datetime import date
+from datetime import date, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 
-from database.models import Barber, Service, ServiceCategory, Appointment, User, Schedule, WeekendRequest, RequestStatus, AppointmentStatus
+from database.models import Barber, Service, ServiceCategory, Appointment, User, Schedule, WeekendRequest, \
+    RequestStatus, AppointmentStatus, BlockReason
 from .dto import BarberDTO, BookingDTO, ServiceDTO, UserDTO, WeekendRequestDTO
 
 class BarberRepository:
@@ -74,6 +75,27 @@ class BarberRepository:
                 self.session.add(new_appointment)
                 await self.session.flush()
                 return new_appointment.id
+        except IntegrityError:
+            return None
+
+    async def block_slot(self, barber_id: int, slot_datetime: datetime, reason: BlockReason) -> int | None:
+        """Заблокировать слот барбера (запись без клиента и услуги) и вернуть её ID.
+
+        Возвращает None, если на это время уже есть запись или блокировка.
+        """
+        blocked_appointment = Appointment(
+            user_id=None,
+            barber_id=barber_id,
+            service_id=None,
+            appointment_date=slot_datetime,
+            status=AppointmentStatus.BLOCKED,
+            block_reason=reason,
+        )
+        try:
+            async with self.session.begin_nested():
+                self.session.add(blocked_appointment)
+                await self.session.flush()
+                return blocked_appointment.id
         except IntegrityError:
             return None
 

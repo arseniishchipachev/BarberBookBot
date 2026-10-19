@@ -8,8 +8,9 @@ from utils.clock import today_local
 
 from database.dto import BookingDTO
 from database.repository import BarberRepository, ServiceRepository, UserRepository
+from services.slots import get_unavailable_slots, WORKING_HOURS
 from handlers.states import BookingState
-from keyboards.client_kb import client_reply_main_kb, WORKING_HOURS
+from keyboards.client_kb import client_reply_main_kb
 from keyboards.client_kb import main_menu_kb as inline_main_kb
 from keyboards.client_kb import services_kb as inline_services_kb
 from keyboards.client_kb import show_info_kb as inline_show_info_kb
@@ -27,16 +28,6 @@ from keyboards.client_kb import (
 )
 
 user_private_router = Router()
-
-async def get_unavailable_slots(barber_repo: BarberRepository, barber_id: int, target_date: date) -> list[str]:
-    """Слоты, на которые нельзя записаться: уже занятые и (если дата — сегодня) уже прошедшие."""
-    unavailable = await barber_repo.get_booking_slots(barber_id, target_date)
-
-    if target_date == today_local():
-        current_time = now_local().strftime("%H:%M")
-        unavailable += [slot for slot in WORKING_HOURS if slot <= current_time]
-
-    return unavailable
 
 @user_private_router.message(CommandStart())
 async def command_start(message: types.Message, session: AsyncSession):
