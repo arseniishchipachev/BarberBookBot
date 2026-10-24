@@ -1,14 +1,25 @@
+import logging
 from aiogram import Router, F
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import CallbackQuery, Message
+from sqlalchemy.sql.functions import user
 
+import services
+from handlers.states import AdminChangeServiceState, AdminNewServiceState
+from utils.clock import now_local, today_local
 from database.models import WeekendRequest, RequestStatus
-from database.repository import BarberRepository
+from database.repository import BarberRepository, AppointmentRepository, AppointmentStatus, ServiceRepository
 from filters.role import AdminFilter
 from aiogram.filters import CommandStart, StateFilter
 from aiogram import types
 from aiogram.fsm.context import FSMContext
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete, select, func, update
-from keyboards.admin_kb import main_menu_kb
+from keyboards.admin_kb import main_menu_kb, admin_menu_kb, admin_back_to_main_menu_kb, slots_today_kb, \
+    services_menu_kb, add_service_or_back_to_admin_menu_kb, get_service_kb, back_to_choose_service_kb, get_field_kb \
+    , get_new_category_kb, back_to_field_for_service_kb, confirm_change_service_kb, \
+    back_to_choosing_field_for_service_kb, back_to_admin_menu_kb, back_to_admin_menu_or_services_kb, \
+    get_category_for_new_service_kb, back_to_category_services_kb, confirm_add_service_kb
 
 admin_router = Router(name="admin")
 admin_router.message.filter(AdminFilter())
@@ -24,6 +35,30 @@ async def admin_command_start(message: types.Message, state: FSMContext):
         "👇 Нажми кнопку ниже, чтобы начать!",
         reply_markup=main_menu_kb
     )
+
+@admin_router.callback_query(F.data == 'back_to_main_menu')
+async def admin_main_menu(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.edit_text(
+        text="👋 Привет! Я BarberBook Bot — твой личный помощник для быстрой записи на стрижку и уход.\n\n"
+        "Здесь ты можешь выбрать своего мастера, определиться с услугой и занять удобное время всего за пару кликов.\n\n"
+        "👇 Нажми кнопку ниже, чтобы начать!",
+        reply_markup=main_menu_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(F.data == 'admin_menu')
+async def admin_menu(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.edit_text(
+        text="⚡️ <b>Панель управления администратора</b>"
+             "Добро пожаловать в систему управления барбершопом.\n"
+             "Здесь вы можете контролировать записи клиентов, "
+             "обрабатывать запросы мастеров и редактировать услуги.\n\n"
+             "👇 Выберите необходимый раздел:",
+        reply_markup=admin_menu_kb
+    )
+    await callback.answer()
 
 @admin_router.callback_query(F.data.startswith("confirm_weekend_for_barber:"))
 async def confirm_barber_request(callback: types.CallbackQuery, session: AsyncSession):
@@ -41,5 +76,591 @@ async def confirm_barber_request(callback: types.CallbackQuery, session: AsyncSe
     await callback.bot.send_message(
         chat_id=barber.user_id,
         text=f"✅ Ваш выходной на {weekend_request.date:%d.%m.%Y} одобрен",
+    )
+    await callback.answer()
+
+REASON_MAP = {
+    'client':'‍🚶‍♂️ Клиент с улицы',
+    'break':'☕️ Перерыв / Обед',
+    'tech':'🛠 Технический блок'
+}
+
+from html import escape
+
+
+@admin_router.callback_query(F.data == "admin_slots_today")
+async def check_slots_today(callback: CallbackQuery, session: AsyncSession):
+    appointment_repo = AppointmentRepository(session)
+    slots_today = await appointment_repo.get_appointments_by_date(today_local())
+
+    if not slots_today:
+        await callback.message.edit_text(
+            text="😔 На сегодня нет записей",
+            reply_markup=admin_back_to_main_menu_kb
+        )
+        await callback.answer()
+        return
+
+    text_lines = ["📅 <b>Все активные записи на сегодня:</b>\n\n"]
+    for slot in slots_today:
+        time_str = slot.appointment_date.strftime("%H:%M")
+        barber_name = escape(slot.barber.full_name)
+
+        if slot.status == AppointmentStatus.BLOCKED:
+            reason = REASON_MAP.get(slot.block_reason, "причина не указана")
+            text_lines.append(f"⛔ <b>{time_str}</b> — {barber_name}: заблокировано ({reason})\n")
+        else:
+            service_name = slot.service.service_name if slot.service else "Услуга не указана"
+            client_name = escape(slot.user.full_name) if slot.user else "Клиент"
+            text_lines.append(
+                f"▫️ <b>{time_str}</b> — {service_name} ({barber_name})\n"
+                f"     👤 {client_name}\n"
+            )
+
+    await callback.message.edit_text(
+        text="".join(text_lines),
+        reply_markup=slots_today_kb(slots_today)
+    )
+    await callback.answer()
+
+logger = logging.getLogger(__name__)
+
+
+@admin_router.callback_query(F.data.startswith("admin_cancel:"))
+async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
+    appointment_id = int(callback.data.split(":")[1])
+    appointment_repo = AppointmentRepository(session)
+
+    appointment = await appointment_repo.get_appointment_by_id(appointment_id)
+    if appointment is None:
+        await callback.message.edit_text(
+            text="😔 Такой записи уже нет в базе.",
+            reply_markup=admin_back_to_main_menu_kb
+        )
+        await callback.answer()
+        return
+
+    is_blocked = appointment.status == AppointmentStatus.BLOCKED
+    slot_dt = appointment.appointment_date
+    barber_tg_id = appointment.barber.user_id
+    client_tg_id = appointment.user_id
+    client_name = escape(appointment.user.full_name) if appointment.user else "Клиент"
+    service_name = appointment.service.service_name if appointment.service else "Услуга не указана"
+    date_time_text = (
+        f"📅 <b>Дата:</b> {slot_dt:%d.%m.%Y}\n"
+        f"🕒 <b>Время:</b> {slot_dt:%H:%M}"
+    )
+
+    await appointment_repo.delete_appointment(appointment)
+
+    if is_blocked:
+        barber_text = f"🔓 <b>Администратор снял блокировку слота</b>\n\n{date_time_text}"
+        admin_text = "🔓 Слот разблокирован. Мастер получил уведомление."
+    else:
+        barber_text = (
+            f"❌ <b>Запись отменена администратором</b>\n\n"
+            f"{date_time_text}\n"
+            f"✂️ <b>Услуга:</b> {service_name}\n"
+            f"👤 <b>Клиент:</b> {client_name}"
+        )
+        admin_text = "✅ Запись отменена. Мастер и клиент получили уведомления."
+
+    if barber_tg_id:
+        try:
+            await callback.bot.send_message(chat_id=barber_tg_id, text=barber_text)
+        except TelegramAPIError as error:
+            logger.warning("Не удалось уведомить барбера %s: %s", barber_tg_id, error)
+
+    if not is_blocked and client_tg_id:
+        try:
+            await callback.bot.send_message(
+                chat_id=client_tg_id,
+                text=(
+                    f"❌ <b>Ваша запись отменена администратором</b>\n\n"
+                    f"{date_time_text}\n"
+                    f"✂️ <b>Услуга:</b> {service_name}\n\n"
+                    f"Приносим извинения! Вы можете записаться на другое время."
+                )
+            )
+        except TelegramAPIError as error:
+            logger.warning("Не удалось уведомить клиента %s: %s", client_tg_id, error)
+
+    await callback.message.edit_text(text=admin_text, reply_markup=admin_back_to_main_menu_kb)
+    await callback.answer()
+
+@admin_router.callback_query(F.data =="services")
+async def services_panel(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.edit_text(
+        "⚙️ <b>Здесь ты можешь изменить уже существующие услуги или добавить новые.</b>\n\n"
+        "👇 Выбери интересующее тебя действие:",
+        reply_markup=services_menu_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(F.data =="change_service")
+async def change_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    service_repo = ServiceRepository(session)
+    services_data = await service_repo.get_all_services()
+
+    if not services_data:
+        await callback.message.edit_text(
+            text='😔 <b>На данный момент в базе нет услуг, которые вы бы могли изменить.</b>\n\n'
+                 'Так как база пуста, ты можешь создать новую услугу или перейти в главное меню.\n\n'
+                 '👇 Выбери интересующее тебя действие:',
+            reply_markup=add_service_or_back_to_admin_menu_kb
+        )
+        await callback.answer()
+        return
+
+    await state.set_state(AdminChangeServiceState.choosing_service)
+
+    text_lines = ["✂️ <b>Все доступные услуги:</b>\n\n"]
+    for service in services_data:
+        service_name = escape(service.service_name)
+        text_lines.append(f"<b>{service_name}:</b> {service.price} ₽\n")
+
+    await callback.message.edit_text(
+        text=''.join(text_lines),
+        reply_markup=get_service_kb(services_data)
+    )
+    await callback.answer()
+
+CATEGORY_MAP = {
+    "haircut":"✂️ Волосы",
+    "beard":"🧔 Борода",
+    "category_care_packages":"🧴 Уход и Комплексы"
+}
+
+@admin_router.callback_query(AdminChangeServiceState.choosing_service, AdminChangeServiceState.waiting_for_value, AdminChangeServiceState.choosing_category, F.data.startswith('admin_service:'))
+async def choosing_field_for_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    service_id = int(callback.data.split(":")[1])
+    service_repo = ServiceRepository(session)
+    service_data = await service_repo.get_service_by_id(service_id)
+    name_service = escape(service_data.service_name)
+    description_service = escape(service_data.description)
+    category_code = service_data.category_services
+    category = CATEGORY_MAP.get(category_code)
+    if not service_data:
+        await callback.message.edit_text(
+            text='😔 <b>Такого сервиса не существует или его удалили.</b>',
+            reply_markup=back_to_choose_service_kb
+        )
+        await callback.answer()
+        return
+
+    await state.update_data(service_id=service_id)
+    await state.set_state(AdminChangeServiceState.choosing_field)
+
+    await callback.message.edit_text(
+        text=f'⚙️ <b>Редактирование услуги</b>\n\n'
+             f'<b>• Название:</b> {name_service}\n'
+             f'<b>• Категория:</b> {category}\n'
+             f'<b>• Стоимость:</b> {service_data.price}₽\n'
+             f'<b>• Описание:</b> {description_service}\n\n'
+             '👇 <b>Выбери параметр, который необходимо изменить:</b>',
+        reply_markup=get_field_kb
+    )
+    await callback.answer()
+
+FIELD_MAP = {
+    "service_name": "Название",
+    "price": "Стоимость",
+    "description": "Описание"
+}
+
+@admin_router.callback_query(AdminChangeServiceState.choosing_field, F.data.startswith('admin_choosing_field:'))
+async def change_field_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    field_code = callback.data.split(":")[1]
+    field = FIELD_MAP.get(field_code)
+    await state.update_data(field_code=field_code)
+    user_data = await state.get_data()
+    service_repo = ServiceRepository(session)
+    service_data = await service_repo.get_service_by_id(user_data['service_id'])
+
+    if not service_data:
+        await callback.message.edit_text(
+            text='😔 <b>Такого сервиса не существует или его удалили.</b>',
+            reply_markup=back_to_choose_service_kb
+        )
+        await callback.answer()
+        return
+
+    if field_code == "category":
+        await state.set_state(AdminChangeServiceState.choosing_category)
+        await callback.message.edit_text(
+            text="🗂 <b>Выбор категории услуги</b>\n\n"
+                 "Пожалуйста, укажи, к какому разделу каталога относится данная услуга. "
+                 "От этого зависит, в каком меню клиенты увидят её при онлайн-записи.\n\n"
+                 "👇 <b>Выбери категорию из списка ниже:</b>",
+            reply_markup=get_new_category_kb(user_data['service_id'])
+        )
+        await callback.answer()
+        return
+
+    current_value = escape(str(getattr(service_data, field_code)))
+    await state.set_state(AdminChangeServiceState.waiting_for_value)
+
+    if field_code == "price":
+        await callback.message.edit_text(
+            text="💰 <b>Изменение стоимости услуги</b>\n\n"
+                 f"<b>Текущая цена:</b> {current_value} ₽\n\n"
+                 "Отправь новую стоимость <b>одним числом</b>, без пробелов и знака рубля.\n"
+                 "<i>Например: 1500</i>\n\n"
+                 "👇 <b>Введи новую цену:</b>",
+            reply_markup=back_to_field_for_service_kb(user_data['service_id'])
+        )
+        await callback.answer()
+        return
+
+    await callback.message.edit_text(
+        text=f'✏️ <b>Редактирование параметра услуги</b>\n\n'
+             f'<b>Ты выбрал изменение параметра:</b> {field}.\n'
+             f'<b>Текущее значение в системе:</b> {current_value}.\n\n'
+             f'Пожалуйста, отправь в ответном сообщении новое значение для этого поля. '
+             f'Бот автоматически проверит формат и обновит данные в базе.\n\n'
+             f'👇 <b>Введи новое значение ниже:</b>',
+        reply_markup=back_to_field_for_service_kb(user_data['service_id'])
+    )
+    await callback.answer()
+
+@admin_router.callback_query(AdminChangeServiceState.choosing_category, F.data.startswith('new_category:'))
+async def get_new_category(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    category_code = callback.data.split(":")[1]
+    category = CATEGORY_MAP.get(category_code)
+
+    user_data = await state.get_data()
+    service_repo = ServiceRepository(session)
+    service_data = await service_repo.get_service_by_id(user_data['service_id'])
+
+    if not service_data:
+        await callback.message.edit_text(
+            text='😔 <b>Такого сервиса не существует или его удалили.</b>',
+            reply_markup=back_to_choose_service_kb
+        )
+        await callback.answer()
+        return
+
+    old_category_code = service_data.category_services
+    old_category = CATEGORY_MAP.get(old_category_code)
+
+    await state.update_data(new_value=category_code)
+    await state.set_state(AdminChangeServiceState.confirm)
+
+    await callback.message.edit_text(
+        text=f"🔄 <b>Подтверждение смены категории услуги</b>\n\n"
+             f"Ты собираешься перенести услугу в другой раздел каталога. "
+             f"Пожалуйста, проверь изменения перед сохранением в базу данных.\n\n"
+             f"<b>• Было:</b> ❌ {old_category}\n"
+             f"<b>• Станет:</b> 🟢 {category}\n\n"
+             f"👇 Всё верно? Подтвердите действие:",
+        reply_markup=confirm_change_service_kb
+    )
+    await callback.answer()
+
+FIELD_MAX_LENGTH = {
+    "service_name": 128,
+    "description": 256,
+}
+
+@admin_router.message(AdminChangeServiceState.waiting_for_value, F.text)
+async def enter_new_value(message: Message, state: FSMContext, session: AsyncSession):
+    value = message.text.strip()
+    if not value:
+        await message.answer("😔 Значение не может быть пустым. Отправь его ещё раз:")
+        return
+
+    user_data = await state.get_data()
+    field_code = user_data["field_code"]
+    max_length = FIELD_MAX_LENGTH.get(field_code)
+
+    if max_length and len(value) > max_length:
+        await message.answer(
+            f"😔 Слишком длинно: {len(value)} символов, а можно не больше {max_length}.\n"
+            f"Сократи и отправь ещё раз:"
+        )
+        return
+
+    service_repo = ServiceRepository(session)
+    service_data = await service_repo.get_service_by_id(user_data['service_id'])
+
+    if not service_data:
+        await message.answer(
+            text='😔 <b>Такого сервиса не существует или его удалили.</b>',
+            reply_markup=back_to_choose_service_kb
+        )
+        return
+
+    if user_data['field_code'] == 'price':
+        try:
+            price_value = int(value)
+            if price_value <= 0:
+                await message.answer(
+                    text="😔 <b>Неверный формат, данные введены не корректно!</b>\n\n"
+                         "👇 Напиши цену еще раз:",
+                    reply_markup=back_to_choosing_field_for_service_kb(user_data['service_id'])
+                )
+                return
+
+            await state.update_data(new_value=price_value)
+            await state.set_state(AdminChangeServiceState.confirm)
+
+            await message.answer(
+                text=f"🔄 <b>Подтверждение смены цены услуги</b>\n\n"
+                     f"Пожалуйста, проверь изменения перед сохранением в базу данных.\n\n"
+                     f"<b>• Было:</b> ❌ {service_data.price}₽\n"
+                     f"<b>• Станет:</b> 🟢 {price_value}₽\n\n"
+                     f"👇 Всё верно? Подтвердите действие:",
+                reply_markup=confirm_change_service_kb
+            )
+
+        except ValueError:
+            await message.answer(
+                text="😔 <b>Неверный формат, данные введены не корректно!</b>\n\n"
+                     "👇 Напиши цену еще раз:",
+                reply_markup=back_to_choosing_field_for_service_kb(user_data['service_id'])
+            )
+        return
+
+    await state.update_data(new_value=value)
+
+    current_value = escape(str(getattr(service_data, user_data['field_code'])))
+    escape_value = escape(value)
+    await state.set_state(AdminChangeServiceState.confirm)
+
+    await message.answer(
+        text=f"🔄 <b>Подтверждение смены критерия услуги</b>\n\n"
+             f"Пожалуйста, проверьте изменения перед сохранением в базу данных.\n\n"
+             f"<b>• Было:</b> ❌ {current_value}\n"
+             f"<b>• Станет:</b> 🟢 {escape_value}\n\n"
+             f"👇 Всё верно? Подтверди действие:",
+        reply_markup=confirm_change_service_kb
+    )
+
+@admin_router.callback_query(AdminChangeServiceState.confirm, F.data == "confirm_change_service")
+async def confirm_change_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    user_data = await state.get_data()
+    value = user_data["new_value"]
+    field = user_data["field_code"]
+    service_id = user_data["service_id"]
+
+    service_repo = ServiceRepository(session)
+    is_updated = await service_repo.update_service_field(service_id, field, value)
+    if not is_updated:
+        await state.set_state(AdminChangeServiceState.waiting_for_value)
+        await callback.message.edit_text(
+            text='😔 <b>Данные введены не некорректно</b>\n\n'
+                 'Введенное тобой название сервиса уже есть в базе, они не могут повторяться.\n\n'
+                 '👇 Напиши название еще раз:',
+            reply_markup=back_to_admin_menu_kb
+        )
+        await callback.answer()
+        return
+
+    await callback.message.edit_text(
+        text='🎉 Изменения успешно сохранены в базе!',
+        reply_markup=back_to_admin_menu_kb
+    )
+    await state.clear()
+    await callback.answer()
+
+@admin_router.callback_query(AdminChangeServiceState.confirm, F.data == "cancel_change_service")
+async def cancel_change_service(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+
+    await callback.message.edit_text(
+        text="🛑 <b>Изменения отменены</b>\n\n"
+             "Прежние параметры услуги сохранены без изменений.",
+        reply_markup=back_to_admin_menu_or_services_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(F.data=="new_service")
+async def new_service(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminNewServiceState.waiting_for_name)
+
+    await callback.message.edit_text(
+        text="🆕 <b>Добавление новой услуги</b>\n\n"
+             "Пожалуйста, отправь в ответном сообщении название для этого сервиса.\n"
+             "Название не должно содержать лишних пробелов или быть пустым.\n"
+             "<b>Пример ввода:</b> Мужская стрижка\n\n"
+             "👇 <b>Введи название новой услуги:</b>",
+        reply_markup=back_to_admin_menu_or_services_kb
+    )
+    await callback.answer()
+
+@admin_router.message(AdminNewServiceState.waiting_for_name, F.text)
+async def waiting_name_service(message: Message, state: FSMContext, session: AsyncSession):
+    name = message.text.strip()
+    if not name:
+        await message.answer("😔 Значение не может быть пустым. Отправь его ещё раз:")
+        return
+
+    max_length = FIELD_MAX_LENGTH.get("service_name")
+
+    if max_length and len(name) > max_length:
+        await message.answer(
+            text=f"😔 Слишком длинно: {len(name)} символов, а можно не больше {max_length}.\n"
+            f"Сократи и отправь ещё раз:"
+        )
+        return
+
+    service_repo = ServiceRepository(session)
+    if await service_repo.is_service_name_taken(name):
+        await message.answer("😔 Услуга с таким названием уже существует. Отправь другое название:")
+        return
+
+    await state.update_data(name=name)
+    await state.set_state(AdminNewServiceState.waiting_for_description)
+
+    await message.answer(
+        text="✅ <b>Имя успешно сохранено!</b>\n\n"
+             "Пожалуйста, отправь в ответном сообщении подробное описание услуги."
+             " Оно будет отображаться клиентам при онлайн-записи.\n"
+             "<b>Пример:</b> Классическая стрижка. Включает в себя мытье головы премиальным шампунем, "
+             "массаж и укладку профессиональным стайлингом. (до 256 символов)\n\n"
+             "👇 <b>Введи описание новой услуги:</b>",
+        reply_markup=back_to_admin_menu_or_services_kb
+    )
+
+@admin_router.message(AdminNewServiceState.waiting_for_description, F.text)
+async def waiting_description_service(message: Message, state: FSMContext):
+    description = message.text.strip()
+    if not description:
+        await message.answer("😔 Значение не может быть пустым. Отправь его ещё раз:")
+        return
+
+    max_length = FIELD_MAX_LENGTH.get("description")
+
+    if max_length and len(description) > max_length:
+        await message.answer(
+            text=f"😔 Слишком длинно: {len(description)} символов, а можно не больше {max_length}.\n"
+            f"Сократи и отправь ещё раз:"
+        )
+        return
+
+    await state.update_data(description=description)
+    await state.set_state(AdminNewServiceState.choosing_category)
+
+    await message.answer(
+        text="✅ <b>Описание успешно сохранено!</b>\n\n"
+             "Пожалуйста, выбери категорию для нового сервиса с помощью инлайн-кнопок ниже.\n\n"
+             "👇 <b>Выбери категорию из списка ниже:</b>",
+        reply_markup=get_category_for_new_service_kb()
+    )
+
+@admin_router.callback_query(AdminNewServiceState.choosing_category, F.data=="back_to_description")
+async def back_to_description_service(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminNewServiceState.waiting_for_description)
+    await callback.message.edit_text(
+        text="🗒 <b>Ты вернулся к описанию услуги!</b>\n\n"
+             "Пожалуйста, отправь в ответном сообщении подробное описание услуги."
+             " Оно будет отображаться клиентам при онлайн-записи.\n"
+             "<b>Пример:</b> Классическая стрижка. Включает в себя мытье головы премиальным шампунем, "
+             "массаж и укладку профессиональным стайлингом. (до 256 символов)\n\n"
+             "👇 <b>Введи описание новой услуги:</b>",
+        reply_markup=back_to_admin_menu_or_services_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(AdminNewServiceState.choosing_category, F.data.startswith("category:"))
+async def choose_category_service(callback: CallbackQuery, state: FSMContext):
+    category = callback.data.split(":")[1]
+
+    await state.update_data(category=category)
+    await state.set_state(AdminNewServiceState.waiting_for_price)
+
+    await callback.message.edit_text(
+        text="✅ <b>Категория успешно привязана к услуге!</b>\n\n"
+             "Пожалуйста, отправь мне в ответном сообщении стоимость этого сервиса.\n"
+             "Присылай цену в виде обычного целого числа, без указания валюты и лишних знаков.\n"
+             "<b>Пример ввода:</b> 1500\n\n"
+             "👇 Введи стоимость услуги:",
+        reply_markup=back_to_category_services_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(AdminNewServiceState.waiting_for_price, F.data=='back_to_category')
+async def back_to_category_service(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminNewServiceState.choosing_category)
+
+    await callback.message.edit_text(
+        text="🔠 <b>Ты вернулся к выбору категории услуги!</b>\n\n"
+             "Пожалуйста, выбери категорию для нового сервиса с помощью инлайн-кнопок ниже.\n\n"
+             "👇 <b>Выбери категорию из списка ниже:</b>",
+        reply_markup=get_category_for_new_service_kb()
+    )
+    await callback.answer()
+
+@admin_router.message(AdminNewServiceState.waiting_for_price, F.text)
+async def waiting_for_price(message: Message, state: FSMContext):
+    try:
+        price = int(message.text.strip())
+    except ValueError:
+        await message.answer("😔 Значение должно быть целым числом. Оно не может содержать пробелы и буквы, а так же знак рубля. Отправь его ещё раз:")
+        return
+
+    if price <= 0:
+        await message.answer("😔 Стоимость должна быть больше нуля. Отправь её ещё раз:")
+        return
+
+    user_data = await state.get_data()
+    name = escape(user_data["name"])
+    description = escape(user_data["description"])
+    category = CATEGORY_MAP.get(user_data["category"])
+
+    await state.update_data(price=price)
+    await state.set_state(AdminNewServiceState.confirm)
+
+    await message.answer(
+        text=f"✅ <b>Все параметры новой услуги успешно собраны!</b>\n\n"
+             f"Пожалуйста, внимательно проверь итоговую карточку "
+             f"сервиса перед тем, как бот добавит её в базу данных.\n\n"
+             f"<b>Итоговые параметры новой услуги:</b>\n\n"
+             f"<b>• Название:</b> {name}\n"
+             f"<b>• Описание:</b> {description}\n"
+             f"<b>• Категория:</b> {category}\n"
+             f"<b>• Стоимость:</b> {price}\n\n"
+             f"👇 Всё верно? Подтверди добавление услуги:",
+        reply_markup=confirm_add_service_kb
+    )
+
+@admin_router.callback_query(AdminNewServiceState.confirm, F.data=="confirm_adding_service")
+async def confirm_adding_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    user_data = await state.get_data()
+    name = escape(user_data["name"])
+
+    service_repo = ServiceRepository(session)
+    service_id = await service_repo.add_service(
+        service_name=user_data["name"],
+        description=user_data["description"],
+        price=user_data["price"],
+        category_code=user_data["category"],
+    )
+    if service_id is None:
+        await callback.message.edit_text(
+            text="😔 <b>Не удалось добавить услугу</b>\n\n"
+                 "Возможно, услуга с таким названием уже появилась в базе "
+                 "или выбранная категория больше недоступна.\n\n"
+                 "Попробуй добавить услугу заново.",
+            reply_markup=back_to_admin_menu_or_services_kb
+        )
+        await state.clear()
+        await callback.answer()
+        return
+
+    await state.clear()
+    await callback.message.edit_text(
+        text=f"🎉 Услуга {name} успешно создана!",
+        reply_markup=back_to_admin_menu_or_services_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(AdminNewServiceState.confirm, F.data=="cancel_adding_service")
+async def cancel_adding_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    await state.clear()
+    await callback.message.edit_text(
+        text="🛑 <b>Процесс создания новой услуги полностью отменен.</b>",
+        reply_markup=back_to_admin_menu_or_services_kb
     )
     await callback.answer()

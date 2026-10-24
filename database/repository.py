@@ -1,5 +1,5 @@
 from aiohttp import request
-from sqlalchemy import select, func
+from sqlalchemy import select, func, update
 from datetime import date, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -47,6 +47,7 @@ class BarberRepository:
         )
 
     async def get_by_user_id(self, user_id: int) -> BarberDTO | None:
+        """Получить мастера по его User_ID."""
         stmt = select(Barber).where(Barber.user_id == user_id)
         barber: Barber | None = await self.session.scalar(stmt)
         if not barber:
@@ -100,6 +101,7 @@ class BarberRepository:
             return None
 
     async def create_weekend_request(self, barber_id: int, target_date: date, reason: str | None) -> WeekendRequestDTO:
+        """Создать заявку на выходной"""
         new_request = WeekendRequest(
             barber_id=barber_id,
             date=target_date,
@@ -118,6 +120,7 @@ class BarberRepository:
         )
 
     async def approve_weekend_request(self, request_id: int) -> WeekendRequest | None:
+        """Создать выходной после подтверждения"""
         weekend_request = await self.session.get(WeekendRequest, request_id)
         if weekend_request is None or weekend_request.request_status != RequestStatus.PENDING:
             return None
@@ -254,6 +257,51 @@ class ServiceRepository:
             for s in services
         ]
 
+    async def update_service_field(self, service_id: int, field: str, value) -> bool:
+        """Изменить одно поле услуги"""
+        stmt = (
+            update(Service)
+            .where(Service.id == service_id)
+            .values({field: value})
+        )
+        try:
+            async with self.session.begin_nested():
+                await self.session.execute(stmt)
+        except IntegrityError:
+            return False
+        return True
+
+    async def add_service(self, service_name: str, description: str, price: int, category_code: str) -> int | None:
+        """Добавление нового сервиса. Возвращает id услуги или None, если создать не удалось"""
+        category_id = await self.session.scalar(
+            select(ServiceCategory.id).where(ServiceCategory.name_category == category_code)
+        )
+        if category_id is None:
+            return None
+
+        new_service = Service(
+            service_name=service_name,
+            description=description,
+            price=price,
+            category_services_id=category_id,
+        )
+
+        try:
+            async with self.session.begin_nested():
+                self.session.add(new_service)
+                await self.session.flush()
+        except IntegrityError:
+            return None
+
+        return new_service.id
+
+    async def is_service_name_taken(self, service_name: str) -> bool:
+        """Проверить, есть ли услуга с таким названием"""
+        service_id = await self.session.scalar(
+            select(Service.id).where(Service.service_name == service_name)
+        )
+        return service_id is not None
+
 class UserRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -312,3 +360,43 @@ class UserRepository:
         user.phone = phone
         await self.session.flush()
         return True
+
+class AppointmentRepository:
+    def __init__(self, session: AsyncSession):
+        self.session = session
+
+    async def get_appointments_by_date(self, target_date: date) -> list[Appointment]:
+        """Все активные записи и блокировки всех барберов на указанную дату."""
+        stmt = (
+            select(Appointment)
+            .options(
+                selectinload(Appointment.barber),
+                selectinload(Appointment.service),
+                selectinload(Appointment.user),
+            )
+            .where(
+                func.date(Appointment.appointment_date) == target_date,
+                Appointment.status.in_([AppointmentStatus.CONFIRMED, AppointmentStatus.BLOCKED]),
+            )
+            .order_by(Appointment.barber_id, Appointment.appointment_date)
+        )
+        result = await self.session.scalars(stmt)
+        return list(result.all())
+
+    async def get_appointment_by_id(self, appointment_id: int) -> Appointment | None:
+        """Получить запись по ID вместе с барбером, клиентом и услугой."""
+        stmt = (
+            select(Appointment)
+            .options(
+                selectinload(Appointment.barber),
+                selectinload(Appointment.user),
+                selectinload(Appointment.service),
+            )
+            .where(Appointment.id == appointment_id)
+        )
+        return await self.session.scalar(stmt)
+
+    async def delete_appointment(self, appointment: Appointment) -> None:
+        """Удалить запись или блокировку (используется админом)."""
+        await self.session.delete(appointment)
+        await self.session.flush()

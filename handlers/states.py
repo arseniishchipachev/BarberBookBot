@@ -12,18 +12,35 @@ class AdminNewServiceState(StatesGroup):
     waiting_for_name = State()
     waiting_for_description = State()
     choosing_category = State()
-    confirm_creation = State()
+    waiting_for_price = State()
+    confirm = State()
+
+class AdminChangeServiceState(StatesGroup):
+    choosing_service = State()
+    choosing_field = State()
+    choosing_category = State()
+    waiting_for_value = State()
+    confirm = State()
 
 class AdminNewBarberState(StatesGroup):
     waiting_for_name = State()
     waiting_for_phone = State()
     waiting_for_description = State()
-    confirm_creation = State()
+    confirm = State()
 
-class AdminMakeWeekendState(StatesGroup):
-    viewing_applications = State()
-    choosing_applications = State()
-    confirm_applications = State()
+class AdminScheduleState(StatesGroup):
+    choosing_start_date = State()
+    waiting_for_work_days = State()
+    waiting_for_days_off = State()
+    choosing_start_time = State()
+    choosing_end_time = State()
+    confirm = State()
+
+class AdminChangeBarberState(StatesGroup):
+    choosing_barber = State()
+    choosing_field = State()
+    waiting_for_value = State()
+    confirm = State()
 
 class BarberBlockedSlotsState(StatesGroup):
     choosing_date = State()
