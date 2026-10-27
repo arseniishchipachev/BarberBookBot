@@ -1,11 +1,9 @@
 import logging
+import secrets
 from aiogram import Router, F
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, Message
-from sqlalchemy.sql.functions import user
-
-import services
-from handlers.states import AdminChangeServiceState, AdminNewServiceState
+from handlers.states import AdminChangeServiceState, AdminNewServiceState, AdminChangeBarberState, AdminNewBarberState
 from utils.clock import now_local, today_local
 from database.models import WeekendRequest, RequestStatus
 from database.repository import BarberRepository, AppointmentRepository, AppointmentStatus, ServiceRepository
@@ -14,16 +12,20 @@ from aiogram.filters import CommandStart, StateFilter
 from aiogram import types
 from aiogram.fsm.context import FSMContext
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete, select, func, update
+from aiogram.utils.deep_linking import create_start_link
 from keyboards.admin_kb import main_menu_kb, admin_menu_kb, admin_back_to_main_menu_kb, slots_today_kb, \
     services_menu_kb, add_service_or_back_to_admin_menu_kb, get_service_kb, back_to_choose_service_kb, get_field_kb \
     , get_new_category_kb, back_to_field_for_service_kb, confirm_change_service_kb, \
     back_to_choosing_field_for_service_kb, back_to_admin_menu_kb, back_to_admin_menu_or_services_kb, \
-    get_category_for_new_service_kb, back_to_category_services_kb, confirm_add_service_kb
+    get_category_for_new_service_kb, back_to_category_services_kb, confirm_add_service_kb, barbers_menu_kb, \
+    back_to_barbers_kb, get_all_barbers_kb \
+    , back_to_barbers_or_admin_menu_kb, get_field_for_barber_kb, back_to_barbers_field_kb, get_available_barbers_kb, \
+    confirm_change_barber_kb, back_to_all_barbers_or_admin_menu_kb, back_to_make_new_barber_kb, confirm_adding_new_barber_kb
 
 admin_router = Router(name="admin")
 admin_router.message.filter(AdminFilter())
 admin_router.callback_query.filter(AdminFilter())
+
 
 @admin_router.message(CommandStart())
 async def admin_command_start(message: types.Message, state: FSMContext):
@@ -36,29 +38,32 @@ async def admin_command_start(message: types.Message, state: FSMContext):
         reply_markup=main_menu_kb
     )
 
+
 @admin_router.callback_query(F.data == 'back_to_main_menu')
 async def admin_main_menu(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
         text="👋 Привет! Я BarberBook Bot — твой личный помощник для быстрой записи на стрижку и уход.\n\n"
-        "Здесь ты можешь выбрать своего мастера, определиться с услугой и занять удобное время всего за пару кликов.\n\n"
-        "👇 Нажми кнопку ниже, чтобы начать!",
+             "Здесь ты можешь выбрать своего мастера, определиться с услугой и занять удобное время всего за пару кликов.\n\n"
+             "👇 Нажми кнопку ниже, чтобы начать!",
         reply_markup=main_menu_kb
     )
     await callback.answer()
+
 
 @admin_router.callback_query(F.data == 'admin_menu')
 async def admin_menu(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
         text="⚡️ <b>Панель управления администратора</b>"
-             "Добро пожаловать в систему управления барбершопом.\n"
+             "Добро пожаловать в систему управления барбершопом.\n\n"
              "Здесь вы можете контролировать записи клиентов, "
              "обрабатывать запросы мастеров и редактировать услуги.\n\n"
              "👇 Выберите необходимый раздел:",
         reply_markup=admin_menu_kb
     )
     await callback.answer()
+
 
 @admin_router.callback_query(F.data.startswith("confirm_weekend_for_barber:"))
 async def confirm_barber_request(callback: types.CallbackQuery, session: AsyncSession):
@@ -79,10 +84,11 @@ async def confirm_barber_request(callback: types.CallbackQuery, session: AsyncSe
     )
     await callback.answer()
 
+
 REASON_MAP = {
-    'client':'‍🚶‍♂️ Клиент с улицы',
-    'break':'☕️ Перерыв / Обед',
-    'tech':'🛠 Технический блок'
+    'client': '‍🚶‍♂️ Клиент с улицы',
+    'break': '☕️ Перерыв / Обед',
+    'tech': '🛠 Технический блок'
 }
 
 from html import escape
@@ -122,6 +128,7 @@ async def check_slots_today(callback: CallbackQuery, session: AsyncSession):
         reply_markup=slots_today_kb(slots_today)
     )
     await callback.answer()
+
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +195,8 @@ async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
     await callback.message.edit_text(text=admin_text, reply_markup=admin_back_to_main_menu_kb)
     await callback.answer()
 
-@admin_router.callback_query(F.data =="services")
+
+@admin_router.callback_query(F.data == "services")
 async def services_panel(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
@@ -198,7 +206,8 @@ async def services_panel(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-@admin_router.callback_query(F.data =="change_service")
+
+@admin_router.callback_query(F.data == "change_service")
 async def change_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
     service_repo = ServiceRepository(session)
     services_data = await service_repo.get_all_services()
@@ -226,21 +235,21 @@ async def change_service(callback: CallbackQuery, state: FSMContext, session: As
     )
     await callback.answer()
 
+
 CATEGORY_MAP = {
-    "haircut":"✂️ Волосы",
-    "beard":"🧔 Борода",
-    "category_care_packages":"🧴 Уход и Комплексы"
+    "haircut": "✂️ Волосы",
+    "beard": "🧔 Борода",
+    "category_care_packages": "🧴 Уход и Комплексы"
 }
 
-@admin_router.callback_query(AdminChangeServiceState.choosing_service, AdminChangeServiceState.waiting_for_value, AdminChangeServiceState.choosing_category, F.data.startswith('admin_service:'))
+
+@admin_router.callback_query(AdminChangeServiceState.choosing_service, AdminChangeServiceState.waiting_for_value,
+                             AdminChangeServiceState.choosing_category, F.data.startswith('admin_service:'))
 async def choosing_field_for_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
     service_id = int(callback.data.split(":")[1])
     service_repo = ServiceRepository(session)
     service_data = await service_repo.get_service_by_id(service_id)
-    name_service = escape(service_data.service_name)
-    description_service = escape(service_data.description)
-    category_code = service_data.category_services
-    category = CATEGORY_MAP.get(category_code)
+
     if not service_data:
         await callback.message.edit_text(
             text='😔 <b>Такого сервиса не существует или его удалили.</b>',
@@ -248,6 +257,11 @@ async def choosing_field_for_service(callback: CallbackQuery, state: FSMContext,
         )
         await callback.answer()
         return
+
+    name_service = escape(service_data.service_name)
+    description_service = escape(service_data.description)
+    category_code = service_data.category_services
+    category = CATEGORY_MAP.get(category_code)
 
     await state.update_data(service_id=service_id)
     await state.set_state(AdminChangeServiceState.choosing_field)
@@ -263,11 +277,13 @@ async def choosing_field_for_service(callback: CallbackQuery, state: FSMContext,
     )
     await callback.answer()
 
+
 FIELD_MAP = {
     "service_name": "Название",
     "price": "Стоимость",
     "description": "Описание"
 }
+
 
 @admin_router.callback_query(AdminChangeServiceState.choosing_field, F.data.startswith('admin_choosing_field:'))
 async def change_field_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
@@ -324,6 +340,7 @@ async def change_field_service(callback: CallbackQuery, state: FSMContext, sessi
     )
     await callback.answer()
 
+
 @admin_router.callback_query(AdminChangeServiceState.choosing_category, F.data.startswith('new_category:'))
 async def get_new_category(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
     category_code = callback.data.split(":")[1]
@@ -358,10 +375,12 @@ async def get_new_category(callback: CallbackQuery, state: FSMContext, session: 
     )
     await callback.answer()
 
+
 FIELD_MAX_LENGTH = {
     "service_name": 128,
     "description": 256,
 }
+
 
 @admin_router.message(AdminChangeServiceState.waiting_for_value, F.text)
 async def enter_new_value(message: Message, state: FSMContext, session: AsyncSession):
@@ -396,9 +415,9 @@ async def enter_new_value(message: Message, state: FSMContext, session: AsyncSes
             price_value = int(value)
             if price_value <= 0:
                 await message.answer(
-                    text="😔 <b>Неверный формат, данные введены не корректно!</b>\n\n"
+                    text="😔 <b>Неверный формат, данные введены некорректно!</b>\n\n"
                          "👇 Напиши цену еще раз:",
-                    reply_markup=back_to_choosing_field_for_service_kb(user_data['service_id'])
+                    reply_markup=back_to_field_for_service_kb(user_data['service_id'])
                 )
                 return
 
@@ -410,15 +429,15 @@ async def enter_new_value(message: Message, state: FSMContext, session: AsyncSes
                      f"Пожалуйста, проверь изменения перед сохранением в базу данных.\n\n"
                      f"<b>• Было:</b> ❌ {service_data.price}₽\n"
                      f"<b>• Станет:</b> 🟢 {price_value}₽\n\n"
-                     f"👇 Всё верно? Подтвердите действие:",
+                     f"👇 Всё верно? Подтверди действие:",
                 reply_markup=confirm_change_service_kb
             )
 
         except ValueError:
             await message.answer(
-                text="😔 <b>Неверный формат, данные введены не корректно!</b>\n\n"
+                text="😔 <b>Неверный формат, данные введены некорректно!</b>\n\n"
                      "👇 Напиши цену еще раз:",
-                reply_markup=back_to_choosing_field_for_service_kb(user_data['service_id'])
+                reply_markup=back_to_field_for_service_kb(user_data['service_id'])
             )
         return
 
@@ -430,12 +449,13 @@ async def enter_new_value(message: Message, state: FSMContext, session: AsyncSes
 
     await message.answer(
         text=f"🔄 <b>Подтверждение смены критерия услуги</b>\n\n"
-             f"Пожалуйста, проверьте изменения перед сохранением в базу данных.\n\n"
+             f"Пожалуйста, проверь изменения перед сохранением в базу данных.\n\n"
              f"<b>• Было:</b> ❌ {current_value}\n"
              f"<b>• Станет:</b> 🟢 {escape_value}\n\n"
              f"👇 Всё верно? Подтверди действие:",
         reply_markup=confirm_change_service_kb
     )
+
 
 @admin_router.callback_query(AdminChangeServiceState.confirm, F.data == "confirm_change_service")
 async def confirm_change_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
@@ -449,7 +469,7 @@ async def confirm_change_service(callback: CallbackQuery, state: FSMContext, ses
     if not is_updated:
         await state.set_state(AdminChangeServiceState.waiting_for_value)
         await callback.message.edit_text(
-            text='😔 <b>Данные введены не некорректно</b>\n\n'
+            text='😔 <b>Данные введены некорректно</b>\n\n'
                  'Введенное тобой название сервиса уже есть в базе, они не могут повторяться.\n\n'
                  '👇 Напиши название еще раз:',
             reply_markup=back_to_admin_menu_kb
@@ -464,6 +484,7 @@ async def confirm_change_service(callback: CallbackQuery, state: FSMContext, ses
     await state.clear()
     await callback.answer()
 
+
 @admin_router.callback_query(AdminChangeServiceState.confirm, F.data == "cancel_change_service")
 async def cancel_change_service(callback: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -475,7 +496,8 @@ async def cancel_change_service(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-@admin_router.callback_query(F.data=="new_service")
+
+@admin_router.callback_query(F.data == "new_service")
 async def new_service(callback: CallbackQuery, state: FSMContext):
     await state.set_state(AdminNewServiceState.waiting_for_name)
 
@@ -489,6 +511,7 @@ async def new_service(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
+
 @admin_router.message(AdminNewServiceState.waiting_for_name, F.text)
 async def waiting_name_service(message: Message, state: FSMContext, session: AsyncSession):
     name = message.text.strip()
@@ -501,7 +524,7 @@ async def waiting_name_service(message: Message, state: FSMContext, session: Asy
     if max_length and len(name) > max_length:
         await message.answer(
             text=f"😔 Слишком длинно: {len(name)} символов, а можно не больше {max_length}.\n"
-            f"Сократи и отправь ещё раз:"
+                 f"Сократи и отправь ещё раз:"
         )
         return
 
@@ -523,6 +546,7 @@ async def waiting_name_service(message: Message, state: FSMContext, session: Asy
         reply_markup=back_to_admin_menu_or_services_kb
     )
 
+
 @admin_router.message(AdminNewServiceState.waiting_for_description, F.text)
 async def waiting_description_service(message: Message, state: FSMContext):
     description = message.text.strip()
@@ -535,7 +559,7 @@ async def waiting_description_service(message: Message, state: FSMContext):
     if max_length and len(description) > max_length:
         await message.answer(
             text=f"😔 Слишком длинно: {len(description)} символов, а можно не больше {max_length}.\n"
-            f"Сократи и отправь ещё раз:"
+                 f"Сократи и отправь ещё раз:"
         )
         return
 
@@ -549,7 +573,8 @@ async def waiting_description_service(message: Message, state: FSMContext):
         reply_markup=get_category_for_new_service_kb()
     )
 
-@admin_router.callback_query(AdminNewServiceState.choosing_category, F.data=="back_to_description")
+
+@admin_router.callback_query(AdminNewServiceState.choosing_category, F.data == "back_to_description")
 async def back_to_description_service(callback: CallbackQuery, state: FSMContext):
     await state.set_state(AdminNewServiceState.waiting_for_description)
     await callback.message.edit_text(
@@ -562,6 +587,7 @@ async def back_to_description_service(callback: CallbackQuery, state: FSMContext
         reply_markup=back_to_admin_menu_or_services_kb
     )
     await callback.answer()
+
 
 @admin_router.callback_query(AdminNewServiceState.choosing_category, F.data.startswith("category:"))
 async def choose_category_service(callback: CallbackQuery, state: FSMContext):
@@ -580,7 +606,8 @@ async def choose_category_service(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-@admin_router.callback_query(AdminNewServiceState.waiting_for_price, F.data=='back_to_category')
+
+@admin_router.callback_query(AdminNewServiceState.waiting_for_price, F.data == 'back_to_category')
 async def back_to_category_service(callback: CallbackQuery, state: FSMContext):
     await state.set_state(AdminNewServiceState.choosing_category)
 
@@ -592,12 +619,14 @@ async def back_to_category_service(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
+
 @admin_router.message(AdminNewServiceState.waiting_for_price, F.text)
 async def waiting_for_price(message: Message, state: FSMContext):
     try:
         price = int(message.text.strip())
     except ValueError:
-        await message.answer("😔 Значение должно быть целым числом. Оно не может содержать пробелы и буквы, а так же знак рубля. Отправь его ещё раз:")
+        await message.answer(
+            "😔 Значение должно быть целым числом. Оно не может содержать пробелы и буквы, а так же знак рубля. Отправь его ещё раз:")
         return
 
     if price <= 0:
@@ -625,7 +654,8 @@ async def waiting_for_price(message: Message, state: FSMContext):
         reply_markup=confirm_add_service_kb
     )
 
-@admin_router.callback_query(AdminNewServiceState.confirm, F.data=="confirm_adding_service")
+
+@admin_router.callback_query(AdminNewServiceState.confirm, F.data == "confirm_adding_service")
 async def confirm_adding_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
     user_data = await state.get_data()
     name = escape(user_data["name"])
@@ -656,7 +686,8 @@ async def confirm_adding_service(callback: CallbackQuery, state: FSMContext, ses
     )
     await callback.answer()
 
-@admin_router.callback_query(AdminNewServiceState.confirm, F.data=="cancel_adding_service")
+
+@admin_router.callback_query(AdminNewServiceState.confirm, F.data == "cancel_adding_service")
 async def cancel_adding_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
     await state.clear()
     await callback.message.edit_text(
@@ -664,3 +695,425 @@ async def cancel_adding_service(callback: CallbackQuery, state: FSMContext, sess
         reply_markup=back_to_admin_menu_or_services_kb
     )
     await callback.answer()
+
+
+@admin_router.callback_query(F.data == "barbers")
+async def show_barbers_menu(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.edit_text(
+        text="⚙️ <b>Здесь ты можешь изменить данные уже существующих барберов или добавить новых.</b>\n\n"
+             "👇 Выбери интересующее тебя действие",
+        reply_markup=barbers_menu_kb
+    )
+    await callback.answer()
+
+
+@admin_router.callback_query(F.data == "change_barber")
+async def get_barbers_for_changing(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    barber_repo = BarberRepository(session)
+    barbers = await barber_repo.get_all_barbers()
+    if not barbers:
+        await callback.message.edit_text(
+            text="😔 <b>На данный момент в базе нет барберов, которых ты бы мог изменить.</b>\n\n"
+                 "Так как база пуста, ты можешь создать нового барбера или перейти в главное меню.\n\n"
+                 "👇 Выбери интересующее тебя действие:",
+            reply_markup=back_to_barbers_kb
+        )
+        await callback.answer()
+        return
+
+    await state.set_state(AdminChangeBarberState.choosing_barber)
+
+    text_lines = ["💈 <b>Все барберы, которые есть в базе:</b>\n"]
+    for barber in barbers:
+        barber_name = escape(barber.name)
+        barber_available = 'доступен' if barber.is_available else 'недоступен'
+        text_lines.append(f"👤<b>{barber_name}:</b> {barber_available}\n")
+
+    await callback.message.edit_text(
+        text="".join(text_lines),
+        reply_markup=get_all_barbers_kb(barbers)
+    )
+    await callback.answer()
+
+
+@admin_router.callback_query(
+    AdminChangeBarberState.choosing_barber,
+    AdminChangeBarberState.waiting_for_value,
+    AdminChangeBarberState.choosing_available,
+    F.data.startswith("admin_barber:")
+)
+async def choosing_field_for_barber(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    barber_id = int(callback.data.split(":")[1])
+
+    barber_repo = BarberRepository(session)
+    barber_data = await barber_repo.get_barber_by_id(barber_id)
+
+    if not barber_data:
+        await state.clear()
+        await callback.message.edit_text(
+            text='😔 <b>Такого барбера не существует или его удалили.</b>',
+            reply_markup=back_to_barbers_or_admin_menu_kb
+        )
+        await callback.answer()
+        return
+
+    barber_available = 'доступен' if barber_data.is_available else 'недоступен'
+    barber_name = escape(barber_data.name)
+    barber_description = escape(barber_data.description) or "—"
+    barber_number = escape(barber_data.number)
+
+    await state.update_data(barber_id=barber_id)
+    await state.set_state(AdminChangeBarberState.choosing_field)
+
+    await callback.message.edit_text(
+        text=f"🧔 <b>Настройки профиля барбера</b>\n\n"
+             f"Ты перешёл в меню управления данными сотрудника. "
+             f"Ниже указана текущая информация о мастере, "
+             f"которая сохранена в системе.\n\n"
+             f"<b>Текущий профиль мастера:</b>\n"
+             f"<b>• Имя:</b> {barber_name}\n"
+             f"<b>• Описание:</b> {barber_description}\n"
+             f"<b>• Телефон:</b> {barber_number}\n"
+             f"<b>• Доступность для записи:</b> {barber_available}\n\n"
+             f"👇 <b>Выбери критерий, который необходимо изменить:</b>",
+        reply_markup=get_field_for_barber_kb()
+    )
+    await callback.answer()
+
+
+FIELD_BARBER_MAP = {
+    "name": "Имя",
+    "description": "Описание",
+    "number": "Телефон",
+    "is_available": "Доступность"
+}
+
+
+@admin_router.callback_query(AdminChangeBarberState.choosing_field, F.data.startswith("admin_change_barber:"))
+async def new_field_for_barber(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    field_code = callback.data.split(":")[1]
+    field = FIELD_BARBER_MAP.get(field_code)
+    await state.update_data(field_code=field_code)
+    user_data = await state.get_data()
+    barber_id = user_data["barber_id"]
+
+    barber_repo = BarberRepository(session)
+    barber_data = await barber_repo.get_barber_by_id(barber_id)
+
+    if not barber_data:
+        await state.clear()
+        await callback.message.edit_text(
+            text='😔 <b>Такого барбера не существует или его удалили.</b>',
+            reply_markup=back_to_barbers_or_admin_menu_kb
+        )
+        await callback.answer()
+        return
+
+    if field_code == "is_available":
+        await state.set_state(AdminChangeBarberState.choosing_available)
+        await callback.message.edit_text(
+            text=f"✏️ <b>Редактирование доступности барбера</b>\n\n"
+                 f"Пожалуйста, выбери новое значение для этого поля.\n\n"
+                 f"👇 <b>Выбери новое значение ниже:</b>",
+            reply_markup=get_available_barbers_kb
+        )
+        await callback.answer()
+        return
+
+    current_value = escape(getattr(barber_data, field_code))
+    await state.set_state(AdminChangeBarberState.waiting_for_value)
+
+    await callback.message.edit_text(
+        text=f"✏️ <b>Редактирование параметра барбера</b>\n\n"
+             f"<b>Ты выбрал изменение параметра:</b> {field}.\n"
+             f"<b>Текущее значение в системе:</b> {current_value}.\n\n"
+             f"Пожалуйста, отправь в ответном сообщении новое значение для этого поля. "
+             f"Бот автоматически проверит формат и обновит данные в базе.\n\n"
+             f"👇 <b>Введи новое значение ниже:</b>",
+        reply_markup=back_to_barbers_field_kb(barber_id)
+    )
+    await callback.answer()
+
+
+VALUE_MAX_LENGTH = {
+    "name": 128,
+    "description": 256,
+    "number": 32,
+}
+
+
+@admin_router.message(AdminChangeBarberState.waiting_for_value, F.text)
+async def get_new_field_for_barber(message: Message, state: FSMContext, session: AsyncSession):
+    value = message.text.strip()
+    user_data = await state.get_data()
+
+    if not value:
+        await message.answer(
+            text="😔 Значение не может быть пустым. Отправь его ещё раз:",
+            reply_markup=back_to_barbers_field_kb(user_data["barber_id"])
+        )
+        return
+
+    field_code = user_data["field_code"]
+    max_length = VALUE_MAX_LENGTH.get(field_code)
+
+    if max_length and len(value) > max_length:
+        await message.answer(
+            f"😔 Слишком длинно: {len(value)} символов, а можно не больше {max_length}.\n"
+            f"Сократи и отправь ещё раз:"
+        )
+        return
+
+    if field_code == "number" and not value.removeprefix("+").isdigit():
+        await message.answer(
+            "😔 Номер телефона должен состоять только из цифр, в начале можно поставить +.\n"
+            "Отправь его ещё раз:"
+        )
+        return
+
+    barber_repo = BarberRepository(session)
+    barber_data = await barber_repo.get_barber_by_id(user_data["barber_id"])
+
+    if not barber_data:
+        await state.clear()
+        await message.answer(
+            text='😔 <b>Такого барбера не существует или его удалили.</b>',
+            reply_markup=back_to_barbers_or_admin_menu_kb
+        )
+        return
+
+    current_value = escape(getattr(barber_data, field_code))
+    escape_value = escape(value)
+    await state.update_data(new_value=value)
+    await state.set_state(AdminChangeBarberState.confirm)
+
+    await message.answer(
+        text=f"🔄 <b>Подтверждение смены критерия барбера</b>\n\n"
+             f"Пожалуйста, проверь изменения перед сохранением в базу данных.\n\n"
+             f"<b>• Было:</b> ❌ {current_value}\n"
+             f"<b>• Станет:</b> 🟢 {escape_value}\n\n"
+             f"👇 Всё верно? Подтверди действие:",
+        reply_markup=confirm_change_barber_kb
+    )
+
+
+@admin_router.callback_query(AdminChangeBarberState.choosing_available,F.data.in_({"available_barber", "not_available_barber"}))
+async def make_barber_available_barber(callback: CallbackQuery, state: FSMContext):
+    barber_available = callback.data == "available_barber"
+    await state.update_data(new_value=barber_available)
+
+    await state.set_state(AdminChangeBarberState.confirm)
+    availability_text = "доступен" if barber_available else "недоступен"
+
+    await callback.message.edit_text(
+        text=f"✏️ <b>Барбер будет {availability_text} для записи!</b>\n\n"
+             "👇 Чтобы изменения вступили в силу подтверди изменения кнопкой ниже:",
+        reply_markup=confirm_change_barber_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(AdminChangeBarberState.confirm, F.data=="confirm_change_barber")
+async def confirm_change_barber(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    user_data = await state.get_data()
+    barber_id = user_data["barber_id"]
+    field_code = user_data["field_code"]
+    new_value = user_data["new_value"]
+
+    barber_repo = BarberRepository(session)
+    is_updated = await barber_repo.update_barber_field(barber_id, field_code, new_value)
+
+    if not is_updated:
+        await state.set_state(AdminChangeBarberState.waiting_for_value)
+        await callback.message.edit_text(
+            text="😔 <b>Такой телефон уже есть у другого барбера.</b>\n\n"
+                 "👇 Отправь другой номер:",
+            reply_markup=back_to_barbers_field_kb(barber_id)
+        )
+        await callback.answer()
+        return
+
+    barber_data = await barber_repo.get_barber_by_id(barber_id)
+    if not barber_data:
+        await state.clear()
+        await callback.message.edit_text(
+            text="😔 <b>Такого барбера не существует или его удалили.</b>",
+            reply_markup=back_to_barbers_or_admin_menu_kb
+        )
+        await callback.answer()
+        return
+
+    name_barber = escape(barber_data.name)
+
+    await callback.message.edit_text(
+        text=f"🎉 <b>Данные барбера {name_barber} успешно изменены!</b>",
+        reply_markup=back_to_barbers_or_admin_menu_kb
+    )
+    await state.clear()
+    await callback.answer()
+
+@admin_router.callback_query(AdminChangeBarberState.confirm, F.data=="cancel_change_barber")
+async def cancel_change_barber(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.edit_text(
+        text="🛑 <b>Изменения отменены</b>\n\n"
+             "Прежние параметры барбера сохранены без изменений.",
+        reply_markup=back_to_barbers_or_admin_menu_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(F.data=="add_new_barber")
+async def make_new_barber(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminNewBarberState.waiting_for_name)
+
+    await callback.message.edit_text(
+        text="🆕 <b>Добавление нового барбера:</b>\n\n"
+             "Ты начал процесс регистрации нового мастера в системе барбершопа.\n"
+             "Пожалуйста, отправь в ответном сообщении имя и фамилию сотрудника. "
+             "Оно будет отображаться клиентам в меню выбора мастеров при онлайн-записи.\n"
+             "<b>Пример:</b> Алекс (не более 128 символов)\n\n"
+             "👇 <b>Введи имя нового барбера:</b>",
+        reply_markup=back_to_all_barbers_or_admin_menu_kb
+    )
+    await callback.answer()
+
+@admin_router.message(AdminNewBarberState.waiting_for_name, F.text)
+async def waiting_name_for_new_barber(message: Message, state: FSMContext):
+    name = message.text.strip()
+    if not name:
+        await message.answer(
+            text="😔 Значение не может быть пустым. Отправь его ещё раз:"
+        )
+        return
+
+    max_length = VALUE_MAX_LENGTH.get('name')
+
+    if max_length and len(name) > max_length:
+        await message.answer(
+            text=f"😔 Слишком длинно: {len(name)} символов, а можно не больше {max_length}.\n"
+                 f"Сократи и отправь ещё раз:"
+        )
+        return
+    await state.update_data(name=name)
+    await state.set_state(AdminNewBarberState.waiting_for_phone)
+
+    await message.answer(
+        text="✏️ <b>Имя мастера успешно принято!</b>\n"
+             "Следующий шаг — привязка контактных данных сотрудника к системе.\n"
+             "Пожалуйста, отправь в ответном сообщении номер телефона этого барбера.\n"
+             "Пример ввода: +79991234567 (не более 32 символов)\n\n"
+             "👇 <b>Введи номер телефона барбера:</b>",
+        reply_markup=back_to_make_new_barber_kb
+    )
+
+@admin_router.message(AdminNewBarberState.waiting_for_phone, F.text)
+async def waiting_phone_for_new_barber(message: Message, state: FSMContext, session: AsyncSession):
+    number = message.text.strip()
+
+    if not number:
+        await message.answer(
+            text="😔 Значение не может быть пустым. Отправь его ещё раз:"
+        )
+        return
+
+    if not number.removeprefix("+").isdigit():
+        await message.answer(
+            text="😔 Значение может состоять только из цифр и знака +. Отправь значение ещё раз:"
+        )
+        return
+
+    max_length = VALUE_MAX_LENGTH.get('number')
+    if max_length and len(number) > max_length:
+        await message.answer(
+            text=f"😔 Слишком длинно: {len(number)} символов, а можно не больше {max_length}.\n"
+                 f"Сократи и отправь ещё раз:"
+        )
+        return
+
+    barber_repo = BarberRepository(session)
+    is_taken = await barber_repo.is_phone_taken(number)
+
+    if is_taken:
+        await message.answer(
+            text="😔 Этот телефон уже существует в базе у другого барбера, проверь данные и отправь значение еще раз:"
+        )
+        return
+
+    await state.update_data(number=number)
+    await state.set_state(AdminNewBarberState.waiting_for_description)
+
+    await message.answer(
+        text="✏️ <b>Контактные данные сохранены!</b>\n\n"
+             "Теперь необходимо добавить описание для мастера. "
+             "Пожалуйста, отправь в ответном сообщении краткое описание для этого барбера.\n"
+             "Пример: Эксперт в классических стрижках и бритье опасной бритвой(не более 256 символов).\n\n"
+             "👇 <b>Введи описание для нового барбера:</b>",
+        reply_markup=back_to_make_new_barber_kb
+    )
+
+@admin_router.message(AdminNewBarberState.waiting_for_description, F.text)
+async def waiting_description_for_new_barber(message: Message, state: FSMContext):
+    description = message.text.strip()
+    if not description:
+        await message.answer(
+            text="😔 Значение не может быть пустым. Отправь его ещё раз:"
+        )
+        return
+
+    max_length = VALUE_MAX_LENGTH.get('description')
+    if max_length and len(description) > max_length:
+        await message.answer(
+            text=f"😔 Слишком длинно: {len(description)} символов, а можно не больше {max_length}.\n"
+                 f"Сократи и отправь ещё раз:"
+        )
+        return
+
+    user_data = await state.get_data()
+    name = escape(user_data.get('name'))
+    number = user_data.get('number')
+    escape_description = escape(description)
+    await state.update_data(description=description)
+    await state.set_state(AdminNewBarberState.confirm)
+
+    await message.answer(
+        text="🆕 <b>Добавление нового барбера</b>\n\n"
+             "Все параметры профиля нового мастера успешно собраны!\n"
+             "Пожалуйста, проверь корректность введенных данных.\n"
+             "<b>Итоговый профиль нового барбера:</b>\n"
+             f"<b>• Имя:</b> {name}\n"
+             f"<b>• Номер телефона:</b> {number}\n"
+             f"<b>• Описание:</b> {escape_description}\n",
+        reply_markup=confirm_adding_new_barber_kb
+    )
+
+@admin_router.callback_query(AdminNewBarberState.confirm, F.data=="confirm_add_barber")
+async def confirm_add_new_barber(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    user_data = await state.get_data()
+    name = user_data.get('name')
+    phone = user_data.get('number')
+    description = user_data.get('description')
+
+    token = secrets.token_urlsafe(16)
+
+    barber_repo = BarberRepository(session)
+    barber_id  = await barber_repo.add_new_barber(name, phone, description, token)
+
+    if barber_id is None:
+        await callback.message.edit_text(
+            text="😔 Не удалось добавить барбера. Возможно, барбер с таким номером уже есть. Попробуй ещё раз"
+        )
+        await state.clear()
+        await callback.answer()
+        return
+
+    link = await create_start_link(callback.bot, token)
+
+    await callback.message.edit_text(
+        text="🎉 Барбер добавлен!\n\n"
+             "Чтобы мастер получил доступ, отправь ему эту ссылку, она одноразовая!\n"
+             f"Ссылка:  <code>{link}</code>",
+        reply_markup=back_to_admin_menu_kb
+    )
+    await state.clear()
+    await callback.answer()
+

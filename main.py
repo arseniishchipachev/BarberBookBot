@@ -18,10 +18,10 @@ bot = Bot(token=config.tg_bot.token, default=DefaultBotProperties(parse_mode=Par
 dp = Dispatcher()
 
 dp.update.outer_middleware(DbSessionMiddleware(session_pool=async_session_maker))
-dp.update.middleware(RoleFilterMiddleware())
-dp.include_router(user_private_router)
-dp.include_router(barber_router)
+dp.update.middleware(RoleFilterMiddleware(config.tg_bot.admin_ids))
 dp.include_router(admin_router)
+dp.include_router(barber_router)
+dp.include_router(user_private_router)
 
 async def main():
     print('Бот успешно запущен!')

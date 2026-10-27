@@ -6,9 +6,15 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 
 from database.models import Barber, Service, ServiceCategory, Appointment, User, Schedule, WeekendRequest, \
-    RequestStatus, AppointmentStatus, BlockReason
+    RequestStatus, AppointmentStatus, BlockReason, UserRole
 from .dto import BarberDTO, BookingDTO, ServiceDTO, UserDTO, WeekendRequestDTO
 
+BARBER_DTO_TO_COLUMN = {
+    "name": "full_name",
+    "number": "phone",
+    "description": "description",
+    "is_available": "is_available",
+}
 class BarberRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -30,6 +36,89 @@ class BarberRepository:
             )
             for b in barbers
         ]
+
+    async def add_new_barber(self, name: str, phone: str, description: str, invite_token: str) -> int | None:
+        """Создать нового барбера"""
+        new_barber = Barber(
+            full_name=name,
+            phone=phone,
+            description=description,
+            invite_token=invite_token,
+            is_available=True,
+        )
+
+        try:
+            async with self.session.begin_nested():
+                self.session.add(new_barber)
+                await self.session.flush()
+        except IntegrityError:
+            return None
+
+        return new_barber.id
+
+    async def bind_barber_by_token(self, token: str, user_id: int) -> Barber | None:
+        """Привязать Telegram-аккаунт к барберу по ссылке-приглашению"""
+        barber = await self.session.scalar(
+            select(Barber).where(Barber.invite_token == token)
+        )
+        if barber is None:
+            return None
+
+        user = await self.session.get(User, user_id)
+        if user is None:
+            return None
+
+        try:
+            async with self.session.begin_nested():
+                barber.user_id = user_id
+                barber.invite_token = None
+                user.role = UserRole.BARBER
+                await self.session.flush()
+        except IntegrityError:
+            return None
+
+        return barber
+
+    async def is_phone_taken(self, phone: str) -> bool:
+        """Проверить, есть ли барбер с таким номером телефона"""
+        barber_id = await self.session.scalar(
+            select(Barber.id).where(Barber.phone == phone)
+        )
+        return barber_id is not None
+
+
+    async def get_all_barbers(self) -> list[BarberDTO]:
+        """Получить всех мастеров."""
+        query = select(Barber)
+        result = await self.session.scalars(query)
+        barbers = result.all()
+
+        return [
+            BarberDTO(
+                id=b.id,
+                name=b.full_name,
+                description=b.description or "",
+                number=b.phone,
+                is_available=b.is_available,
+                user_id=b.user_id
+            )
+            for b in barbers
+        ]
+
+    async def update_barber_field(self, barber_id: int, field: str, value) -> bool:
+        """Изменить одно поле барбера"""
+        column = BARBER_DTO_TO_COLUMN.get(field)
+        stmt = (
+            update(Barber)
+            .where(Barber.id == barber_id)
+            .values({column: value})
+        )
+        try:
+            async with self.session.begin_nested():
+                await self.session.execute(stmt)
+        except IntegrityError:
+            return False
+        return True
 
     async def get_barber_by_id(self, barber_id: int) -> BarberDTO | None:
         """Получить мастера по его ID."""

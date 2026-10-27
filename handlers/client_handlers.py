@@ -1,7 +1,10 @@
 from datetime import datetime, date
+from xml.sax.saxutils import escape
+
 from aiogram import types, Router, F
-from aiogram.filters import CommandStart, StateFilter
+from aiogram.filters import CommandStart, StateFilter, CommandObject
 from aiogram.fsm.context import FSMContext
+from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
 from utils.clock import now_local
 from utils.clock import today_local
@@ -10,6 +13,7 @@ from database.dto import BookingDTO
 from database.repository import BarberRepository, ServiceRepository, UserRepository
 from services.slots import get_unavailable_slots, WORKING_HOURS
 from handlers.states import BookingState
+from keyboards.barber_kb import main_menu_kb as barber_menu_kb
 from keyboards.client_kb import client_reply_main_kb
 from keyboards.client_kb import main_menu_kb as inline_main_kb
 from keyboards.client_kb import services_kb as inline_services_kb
@@ -28,6 +32,30 @@ from keyboards.client_kb import (
 )
 
 user_private_router = Router()
+
+@user_private_router.message(CommandStart(deep_link=True))
+async def start_with_invite(message: Message, command: CommandObject, session: AsyncSession):
+    token = command.args
+    user_repo = UserRepository(session)
+    user = await user_repo.get_or_create(
+        tg_id=message.from_user.id,
+        full_name=message.from_user.full_name,
+    )
+
+    barber_repo = BarberRepository(session)
+    barber = await barber_repo.bind_barber_by_token(token, user.id)
+    if barber is None:
+        await message.answer(
+            text="😔 Ссылка недействительна или уже использована",
+            reply_markup=inline_show_info_kb
+        )
+    else:
+        name = escape(barber.full_name)
+        await message.answer(
+            text=f"✅ Привет, {name}!\n\n"
+                 f"Твой аккаунт привязан, теперь тебе доступна панель барбера.",
+            reply_markup=barber_menu_kb
+        )
 
 @user_private_router.message(CommandStart())
 async def command_start(message: types.Message, session: AsyncSession):

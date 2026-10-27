@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.models import User, UserRole
 
 class RoleFilterMiddleware(BaseMiddleware):
+    def __init__(self, admin_ids: list[int]) -> None:
+        self.admin_ids = admin_ids
     async def __call__(
              self,
             handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
@@ -18,6 +20,10 @@ class RoleFilterMiddleware(BaseMiddleware):
         tg_user: TgUser | None = data.get('event_from_user')
 
         if not tg_user:
+            return await handler(event, data)
+
+        if tg_user.id in self.admin_ids:
+            data["user_role"] = UserRole.ADMIN
             return await handler(event, data)
 
         session: AsyncSession = data["session"]

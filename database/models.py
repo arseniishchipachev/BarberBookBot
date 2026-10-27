@@ -50,6 +50,7 @@ class Barber(Base):
     description: Mapped[str | None] = mapped_column(String(256), nullable=True)
     phone: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
     is_available: Mapped[bool] = mapped_column(Boolean, default=True)
+    invite_token: Mapped[str | None] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=True)

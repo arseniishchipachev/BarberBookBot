@@ -226,3 +226,134 @@ confirm_add_service_kb = InlineKeyboardMarkup(
         ]
     ]
 )
+
+barbers_menu_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🛠 Изменить", callback_data="change_barber"),
+            InlineKeyboardButton(text="⚒️ Добавить", callback_data="add_new_barber"),
+        ]
+    ]
+)
+
+back_to_barbers_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⚒️ Добавить", callback_data="change_barber")
+        ],
+        [
+            InlineKeyboardButton(text="⬅️ Меню администратора", callback_data="admin_menu")
+        ]
+    ]
+)
+
+def get_all_barbers_kb(barbers: list) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+
+    for barber in barbers:
+        builder.row(
+            InlineKeyboardButton(
+                text=f"🛠 {barber.name}",
+                callback_data=f"admin_barber:{barber.id}"
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(
+            text="⬅️ Назад",
+            callback_data="barbers"
+        )
+    )
+    return builder.as_markup()
+
+back_to_barbers_or_admin_menu_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⬅️ Назад", callback_data="change_barber"),
+        ],
+        [
+            InlineKeyboardButton(text="⬅️ Меню администратора", callback_data="admin_menu")
+        ]
+    ]
+)
+
+def get_field_for_barber_kb() -> InlineKeyboardMarkup:
+    buttons = [
+        [
+            InlineKeyboardButton(text="🗒 Имя", callback_data="admin_change_barber:name"),
+            InlineKeyboardButton(text="🗂 Описание", callback_data="admin_change_barber:description"),
+        ],
+        [
+            InlineKeyboardButton(text="📱 Номер", callback_data="admin_change_barber:number"),
+            InlineKeyboardButton(text="🔒 Доступность", callback_data="admin_change_barber:is_available"),
+        ],
+        [
+            InlineKeyboardButton(text="⬅️ Назад", callback_data=f"change_barber")
+        ]
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+def back_to_barbers_field_kb(barber_id: int) -> InlineKeyboardMarkup:
+    buttons = [
+        [
+            InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin_barber:{barber_id}")
+        ],
+        [
+            InlineKeyboardButton(text="⬅️ Меню администратора", callback_data="admin_menu")
+        ]
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+get_available_barbers_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🟢 Активен / Работает", callback_data="available_barber"),
+        ],
+        [
+            InlineKeyboardButton(text="🔴 Неактивен / В отпуске", callback_data="not_available_barber")
+        ]
+    ]
+)
+
+confirm_change_barber_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="✅ Подтвердить", callback_data="confirm_change_barber"),
+        ],
+        [
+            InlineKeyboardButton(text="❌ Отменить", callback_data="cancel_change_barber"),
+        ]
+    ]
+)
+
+back_to_all_barbers_or_admin_menu_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="️⬅️ Назад", callback_data="barbers"),
+        ],
+        [
+            InlineKeyboardButton(text="⬅️ Меню администратора", callback_data="admin_menu")
+        ]
+    ]
+)
+
+back_to_make_new_barber_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="️⬅️ Назад", callback_data="add_new_barber")
+        ],
+        [
+            InlineKeyboardButton(text="⬅️ Меню администратора", callback_data="admin_menu")
+        ]
+    ]
+)
+
+confirm_adding_new_barber_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="✅ Подтвердить", callback_data="confirm_add_barber")
+        ],
+        [
+            InlineKeyboardButton(text="❌ Отменить", callback_data="cancel_add_barber")
+        ]
+    ]
+)

@@ -29,6 +29,8 @@ class AdminNewBarberState(StatesGroup):
     confirm = State()
 
 class AdminScheduleState(StatesGroup):
+    choosing_barber = State()
+    choosing_field = State()
     choosing_start_date = State()
     waiting_for_work_days = State()
     waiting_for_days_off = State()
@@ -40,6 +42,7 @@ class AdminChangeBarberState(StatesGroup):
     choosing_barber = State()
     choosing_field = State()
     waiting_for_value = State()
+    choosing_available = State()
     confirm = State()
 
 class BarberBlockedSlotsState(StatesGroup):
