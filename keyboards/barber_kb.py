@@ -8,7 +8,9 @@ main_menu_kb = InlineKeyboardMarkup(
     inline_keyboard=[
         [
             InlineKeyboardButton(text="📅 Расписание", callback_data="barber_schedule"),
-            InlineKeyboardButton(text="🔒 Занять слот (с улицы / перерыв)", callback_data="barber_blocked_slot")
+        ],
+        [
+            InlineKeyboardButton(text="🔒 Занять слот (с улицы / перерыв)", callback_data="barber_blocked_slot"),
         ],
         [
             InlineKeyboardButton(text="🏖 Запросить выходной", callback_data="barber_choose_weekend"),
@@ -46,9 +48,15 @@ def get_cancel_reasons_kb(booking_id: int) -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(
                 text="⬅️ Назад",
-                callback_data=f"b_back:{booking_id}"
+                callback_data=f"barber_schedule"
             )
         ],
+        [
+            InlineKeyboardButton(
+                text="🏠 Главное меню",
+                callback_data="main_menu"
+            )
+        ]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -107,14 +115,17 @@ def get_barber_dates_kb(week_offset: int = 0) -> InlineKeyboardMarkup:
     if nav_buttons:
         builder.row(*nav_buttons)
 
-    builder.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_main_menu"))
+    builder.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="main_menu"))
 
     return builder.as_markup()
 
 back_to_schedule_dates_kb = InlineKeyboardMarkup(
     inline_keyboard=[
         [
-            InlineKeyboardButton(text="⬅️ Назад к выбру даты", callback_data="barber_schedule"),
+            InlineKeyboardButton(text="⬅️ Назад к выбору даты", callback_data="barber_schedule"),
+        ],
+        [
+            InlineKeyboardButton(text="🏠 Главное меню", callback_data="main_menu")
         ]
     ]
 )
@@ -137,20 +148,33 @@ def get_schedule_day_kb(appointments: list) -> InlineKeyboardMarkup:
             callback_data="barber_schedule"
         )
     )
+    builder.row(
+        InlineKeyboardButton(
+            text="🏠 Главное меню",
+            callback_data="main_menu"
+        )
+    )
     return builder.as_markup()
 
 get_reason_for_weekend_kb = InlineKeyboardMarkup(
     inline_keyboard=[
         [
             InlineKeyboardButton(text="🤒 Плохое самочувствие / болезнь", callback_data="weekend_reason:sick"),
+        ],
+        [
             InlineKeyboardButton(text="🏠 Семейные обстоятельства", callback_data="weekend_reason:family")
         ],
         [
             InlineKeyboardButton(text="📚 Учёба", callback_data="weekend_reason:study"),
+        ],
+        [
             InlineKeyboardButton(text="☕️ Личные дела / отгул", callback_data="weekend_reason:personal")
         ],
         [
             InlineKeyboardButton(text="⬅️ Назад к выбору даты", callback_data="barber_choose_weekend")
+        ],
+        [
+            InlineKeyboardButton(text="🏠 Главное меню", callback_data="main_menu")
         ]
     ]
 )
@@ -159,7 +183,12 @@ back_to_dates_or_schedule_kb = InlineKeyboardMarkup(
     inline_keyboard=[
         [
             InlineKeyboardButton(text="⬅️ Назад к выбору даты", callback_data="barber_choose_weekend"),
+        ],
+        [
             InlineKeyboardButton(text="📅 Перейти к просмотру расписания", callback_data="barber_schedule")
+        ],
+        [
+            InlineKeyboardButton(text="🏠 Главное меню", callback_data="main_menu")
         ]
     ]
 )
@@ -168,6 +197,8 @@ confirm_weekend_kb = InlineKeyboardMarkup(
     inline_keyboard=[
         [
             InlineKeyboardButton(text="✅ Отправить заявку", callback_data="confirm_weekend"),
+        ],
+        [
             InlineKeyboardButton(text="❌ Отменить заявку", callback_data="cancel_weekend")
         ]
     ]
@@ -190,6 +221,7 @@ def get_time_slots_for_block_kb(booked_slots: list[str]) -> InlineKeyboardMarkup
 
     builder.adjust(3)
     builder.row(InlineKeyboardButton(text="⬅️ Выбрать другой день", callback_data="barber_blocked_slot"))
+    builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="main_menu"))
     return builder.as_markup()
 
 def get_reason_for_blocked_slots_kb(target_date: str) -> InlineKeyboardMarkup:
@@ -216,6 +248,12 @@ def get_reason_for_blocked_slots_kb(target_date: str) -> InlineKeyboardMarkup:
                 callback_data=f"select_date:{target_date}"
             )
         ],
+        [
+            InlineKeyboardButton(
+                text="🏠 Главное меню",
+                callback_data="main_menu"
+            )
+        ]
     ]
     return InlineKeyboardMarkup(
         inline_keyboard=buttons

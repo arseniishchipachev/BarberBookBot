@@ -1,4 +1,3 @@
-from aiohttp import request
 from sqlalchemy import select, func, update
 from datetime import date, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -208,6 +207,39 @@ class BarberRepository:
                 request_status=new_request.request_status.value
         )
 
+    async def get_weekend_requests(self) -> list[WeekendRequestDTO]:
+        """Получаем все необработанные заявки на выходные"""
+        query = select(WeekendRequest).where(WeekendRequest.request_status == RequestStatus.PENDING)
+        result = await self.session.scalars(query)
+        weekend_requests = result.all()
+
+        return [
+            WeekendRequestDTO(
+                id=r.id,
+                barber_id=r.barber_id,
+                date=r.date,
+                reason_weekend=r.reason_weekend or None,
+                request_status=RequestStatus.PENDING
+            )
+            for r in weekend_requests
+        ]
+
+    async def get_request_for_id(self, request_id: int) -> WeekendRequestDTO | None:
+        """Получаем заявку по ее айди"""
+        request: WeekendRequest | None = await self.session.get(WeekendRequest, request_id)
+        if not request:
+            return None
+
+        return WeekendRequestDTO(
+            id=request.id,
+            barber_id=request.barber_id,
+            date=request.date,
+            reason_weekend=request.reason_weekend,
+            request_status=request.request_status,
+        )
+
+
+
     async def approve_weekend_request(self, request_id: int) -> WeekendRequest | None:
         """Создать выходной после подтверждения"""
         weekend_request = await self.session.get(WeekendRequest, request_id)
@@ -232,6 +264,17 @@ class BarberRepository:
             )
         else:
             schedule.is_working_day = False
+
+        return weekend_request
+
+    async def cancel_weekend_request(self, request_id: int) -> WeekendRequest | None:
+        """Отклонить заявку на выходной"""
+        weekend_request: WeekendRequest | None = await self.session.get(WeekendRequest, request_id)
+        if weekend_request is None or weekend_request.request_status != RequestStatus.PENDING:
+            return None
+
+        weekend_request.request_status = RequestStatus.CANCELED
+        await self.session.flush()
 
         return weekend_request
 

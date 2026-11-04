@@ -1,5 +1,6 @@
 import logging
 import secrets
+
 from aiogram import Router, F
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, Message
@@ -8,7 +9,7 @@ from utils.clock import now_local, today_local
 from database.models import WeekendRequest, RequestStatus
 from database.repository import BarberRepository, AppointmentRepository, AppointmentStatus, ServiceRepository
 from filters.role import AdminFilter
-from aiogram.filters import CommandStart, StateFilter
+from aiogram.filters import CommandStart, StateFilter, callback_data
 from aiogram import types
 from aiogram.fsm.context import FSMContext
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +21,8 @@ from keyboards.admin_kb import main_menu_kb, admin_menu_kb, admin_back_to_main_m
     get_category_for_new_service_kb, back_to_category_services_kb, confirm_add_service_kb, barbers_menu_kb, \
     back_to_barbers_kb, get_all_barbers_kb \
     , back_to_barbers_or_admin_menu_kb, get_field_for_barber_kb, back_to_barbers_field_kb, get_available_barbers_kb, \
-    confirm_change_barber_kb, back_to_all_barbers_or_admin_menu_kb, back_to_make_new_barber_kb, confirm_adding_new_barber_kb
+    confirm_change_barber_kb, back_to_all_barbers_or_admin_menu_kb, back_to_make_new_barber_kb, confirm_adding_new_barber_kb, \
+    choose_request_kb, confirm_or_cancel_request_kb
 
 admin_router = Router(name="admin")
 admin_router.message.filter(AdminFilter())
@@ -55,11 +57,11 @@ async def admin_main_menu(callback: CallbackQuery, state: FSMContext):
 async def admin_menu(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
-        text="⚡️ <b>Панель управления администратора</b>"
+        text="⚡️ <b>Панель управления администратора</b>\n\n"
              "Добро пожаловать в систему управления барбершопом.\n\n"
-             "Здесь вы можете контролировать записи клиентов, "
+             "Здесь ты можешь контролировать записи клиентов, "
              "обрабатывать запросы мастеров и редактировать услуги.\n\n"
-             "👇 Выберите необходимый раздел:",
+             "👇 Выбери необходимый раздел:",
         reply_markup=admin_menu_kb
     )
     await callback.answer()
@@ -75,15 +77,50 @@ async def confirm_barber_request(callback: types.CallbackQuery, session: AsyncSe
         await callback.answer("Заявка уже обработана или не найдена", show_alert=True)
         return
 
-    await callback.message.edit_text("✅ <b>Одобрено</b>")
+    await callback.message.edit_text(
+        text="✅ <b>Одобрено</b>",
+        reply_markup=admin_menu_kb
+        )
 
     barber = await barber_repo.get_barber_by_id(weekend_request.barber_id)
-    await callback.bot.send_message(
-        chat_id=barber.user_id,
-        text=f"✅ Ваш выходной на {weekend_request.date:%d.%m.%Y} одобрен",
-    )
+    if barber and barber.user_id:
+        try:
+            await callback.bot.send_message(
+                chat_id=barber.user_id,
+                text=f"✅ Ваш выходной на {weekend_request.date:%d.%m.%Y} одобрен",
+            )
+        except TelegramAPIError as error:
+            logger.warning("Не удалось уведомить барбера %s: %s", barber.user_id, error)
+
     await callback.answer()
 
+@admin_router.callback_query(F.data.startswith("cancel_weekend_for_barber:"))
+async def cancel_barber_weekend(callback: types.CallbackQuery, session: AsyncSession):
+    request_id = int(callback.data.split(":")[1])
+    barber_repo = BarberRepository(session)
+
+    weekend_request = await barber_repo.cancel_weekend_request(request_id)
+    if weekend_request is None:
+        await callback.answer("Заявка уже обработана или не найдена", show_alert=True)
+        return
+
+    await callback.message.edit_text(
+        text="❌ <b>Заявка отклонена!</b>",
+        reply_markup=admin_menu_kb
+    )
+
+    barber = await barber_repo.get_barber_by_id(weekend_request.barber_id)
+    if barber and barber.user_id:
+        try:
+            await callback.bot.send_message(
+                chat_id=barber.user_id,
+                text=f"❌ Ваш выходной на {weekend_request.date:%d.%m.%Y} отклонен!\n\n"
+                     "Напиши админу для выяснения деталей.",
+            )
+        except TelegramAPIError as error:
+            logger.warning("Не удалось уведомить барбера %s: %s", barber.user_id, error)
+
+    await callback.answer()
 
 REASON_MAP = {
     'client': '‍🚶‍♂️ Клиент с улицы',
@@ -243,8 +280,8 @@ CATEGORY_MAP = {
 }
 
 
-@admin_router.callback_query(AdminChangeServiceState.choosing_service, AdminChangeServiceState.waiting_for_value,
-                             AdminChangeServiceState.choosing_category, F.data.startswith('admin_service:'))
+@admin_router.callback_query(StateFilter(AdminChangeServiceState.choosing_service, AdminChangeServiceState.waiting_for_value,
+                             AdminChangeServiceState.choosing_category), F.data.startswith('admin_service:'))
 async def choosing_field_for_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
     service_id = int(callback.data.split(":")[1])
     service_repo = ServiceRepository(session)
@@ -724,7 +761,7 @@ async def get_barbers_for_changing(callback: CallbackQuery, state: FSMContext, s
 
     await state.set_state(AdminChangeBarberState.choosing_barber)
 
-    text_lines = ["💈 <b>Все барберы, которые есть в базе:</b>\n"]
+    text_lines = ["💈 <b>Все барберы, которые есть в базе:</b>\n\n"]
     for barber in barbers:
         barber_name = escape(barber.name)
         barber_available = 'доступен' if barber.is_available else 'недоступен'
@@ -738,9 +775,11 @@ async def get_barbers_for_changing(callback: CallbackQuery, state: FSMContext, s
 
 
 @admin_router.callback_query(
-    AdminChangeBarberState.choosing_barber,
-    AdminChangeBarberState.waiting_for_value,
-    AdminChangeBarberState.choosing_available,
+    StateFilter(
+        AdminChangeBarberState.choosing_barber,
+        AdminChangeBarberState.waiting_for_value,
+        AdminChangeBarberState.choosing_available,
+    ),
     F.data.startswith("admin_barber:")
 )
 async def choosing_field_for_barber(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
@@ -968,9 +1007,9 @@ async def make_new_barber(callback: CallbackQuery, state: FSMContext):
 
     await callback.message.edit_text(
         text="🆕 <b>Добавление нового барбера:</b>\n\n"
-             "Ты начал процесс регистрации нового мастера в системе барбершопа.\n"
-             "Пожалуйста, отправь в ответном сообщении имя и фамилию сотрудника. "
-             "Оно будет отображаться клиентам в меню выбора мастеров при онлайн-записи.\n"
+             "Ты начал процесс регистрации нового мастера в системе барбершопа."
+             " Пожалуйста, отправь в ответном сообщении имя сотрудника. "
+             "Оно будет отображаться клиентам в меню выбора мастеров при онлайн-записи.\n\n"
              "<b>Пример:</b> Алекс (не более 128 символов)\n\n"
              "👇 <b>Введи имя нового барбера:</b>",
         reply_markup=back_to_all_barbers_or_admin_menu_kb
@@ -998,9 +1037,9 @@ async def waiting_name_for_new_barber(message: Message, state: FSMContext):
     await state.set_state(AdminNewBarberState.waiting_for_phone)
 
     await message.answer(
-        text="✏️ <b>Имя мастера успешно принято!</b>\n"
-             "Следующий шаг — привязка контактных данных сотрудника к системе.\n"
-             "Пожалуйста, отправь в ответном сообщении номер телефона этого барбера.\n"
+        text="✏️ <b>Имя мастера успешно принято!</b>\n\n"
+             "Следующий шаг — привязка контактных данных сотрудника к системе."
+             " Пожалуйста, отправь в ответном сообщении номер телефона этого барбера.\n\n"
              "Пример ввода: +79991234567 (не более 32 символов)\n\n"
              "👇 <b>Введи номер телефона барбера:</b>",
         reply_markup=back_to_make_new_barber_kb
@@ -1045,7 +1084,7 @@ async def waiting_phone_for_new_barber(message: Message, state: FSMContext, sess
     await message.answer(
         text="✏️ <b>Контактные данные сохранены!</b>\n\n"
              "Теперь необходимо добавить описание для мастера. "
-             "Пожалуйста, отправь в ответном сообщении краткое описание для этого барбера.\n"
+             "Пожалуйста, отправь в ответном сообщении краткое описание для этого барбера.\n\n"
              "Пример: Эксперт в классических стрижках и бритье опасной бритвой(не более 256 символов).\n\n"
              "👇 <b>Введи описание для нового барбера:</b>",
         reply_markup=back_to_make_new_barber_kb
@@ -1078,7 +1117,7 @@ async def waiting_description_for_new_barber(message: Message, state: FSMContext
     await message.answer(
         text="🆕 <b>Добавление нового барбера</b>\n\n"
              "Все параметры профиля нового мастера успешно собраны!\n"
-             "Пожалуйста, проверь корректность введенных данных.\n"
+             "Пожалуйста, проверь корректность введенных данных.\n\n"
              "<b>Итоговый профиль нового барбера:</b>\n"
              f"<b>• Имя:</b> {name}\n"
              f"<b>• Номер телефона:</b> {number}\n"
@@ -1100,7 +1139,8 @@ async def confirm_add_new_barber(callback: CallbackQuery, state: FSMContext, ses
 
     if barber_id is None:
         await callback.message.edit_text(
-            text="😔 Не удалось добавить барбера. Возможно, барбер с таким номером уже есть. Попробуй ещё раз"
+            text="😔 Не удалось добавить барбера. Возможно, барбер с таким номером уже есть. Попробуй ещё раз",
+            reply_markup=back_to_admin_menu_kb
         )
         await state.clear()
         await callback.answer()
@@ -1111,9 +1151,96 @@ async def confirm_add_new_barber(callback: CallbackQuery, state: FSMContext, ses
     await callback.message.edit_text(
         text="🎉 Барбер добавлен!\n\n"
              "Чтобы мастер получил доступ, отправь ему эту ссылку, она одноразовая!\n"
-             f"Ссылка:  <code>{link}</code>",
+             f'🔗 <a href="{link}">Ссылка для привязки</a>',
         reply_markup=back_to_admin_menu_kb
     )
     await state.clear()
     await callback.answer()
 
+@admin_router.callback_query(AdminNewBarberState.confirm, F.data=="cancel_add_barber")
+async def cancel_adding_barber(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.edit_text(
+        text="🛑 Добавление барбера отменено\n\n",
+        reply_markup=back_to_admin_menu_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(F.data=="weekend_requests")
+async def check_weekend_requests(callback: CallbackQuery, session: AsyncSession):
+    barber_repo = BarberRepository(session)
+    weekend_requests = await barber_repo.get_weekend_requests()
+
+
+    if not weekend_requests:
+        await callback.message.edit_text(
+            text="😔 <b>На данный момент в базе нет заявок на выходной.</b>",
+            reply_markup=back_to_admin_menu_kb
+        )
+        await callback.answer()
+        return
+
+    text_lines = ["📅 <b>Все заявки на выходные, которые есть в базе:</b>\n\n"]
+    names_barbers = {}
+    for request in weekend_requests:
+        barber = await barber_repo.get_barber_by_id(request.barber_id)
+
+        if barber is None:
+            continue
+
+        barber_name = escape(barber.name)
+        names_barbers[request.id] = barber.name
+        request_date = request.date.strftime('%d.%m.%Y')
+        text_lines.append(f"👤 {barber_name}: заявка на {request_date}")
+
+    await callback.message.edit_text(
+        text="\n".join(text_lines),
+        reply_markup=choose_request_kb(weekend_requests, names_barbers)
+    )
+    await callback.answer()
+
+@admin_router.callback_query(F.data.startswith("change_request:"))
+async def change_request(callback: CallbackQuery, session: AsyncSession):
+    request_id = int(callback.data.split(":")[1])
+
+    barber_repo = BarberRepository(session)
+    request_data = await barber_repo.get_request_for_id(request_id)
+
+    if request_data is None:
+        await callback.message.edit_text(
+            text="😔 <b>Данная заявка недоступна для обработки, возможно ее обработали или удалили</b>",
+            reply_markup=back_to_admin_menu_kb
+        )
+        await callback.answer()
+        return
+
+    barber = await barber_repo.get_barber_by_id(request_data.barber_id)
+
+    if barber is None:
+        await callback.message.edit_text(
+            text="😔 <b>Барбер отправивший заявку был удален из системы</b>",
+            reply_markup=back_to_admin_menu_kb
+        )
+        await callback.answer()
+        return
+
+    if request_data.request_status != RequestStatus.PENDING:
+        await callback.message.edit_text(
+            text="😔 <b>Заявка уже обработана</b>",
+            reply_markup=back_to_admin_menu_kb
+        )
+        await callback.answer()
+        return
+
+    await callback.message.edit_text(
+        text="📊 <b>Рассмотрение заявки на выходной</b>\n\n"
+             "Внимательно проверь параметры запроса от сотрудника перед принятием решения."
+             " Нажатие кнопки автоматически изменит рабочий график мастера в системе и базе данных.\n\n"
+             "✨ <b>Детали заявки:</b>\n"
+             f"<b>• Мастер: {escape(barber.name)}</b>\n"
+             f"<b>• Дата выходного: {request_data.date.strftime("%d.%m.%Y")}</b>\n"
+             f"<b>• Причина запроса: {request_data.reason_weekend}</b>\n\n"
+             f"👇 Прими решение по заявке мастера:",
+        reply_markup=confirm_or_cancel_request_kb(request_id)
+    )
+    await callback.answer()

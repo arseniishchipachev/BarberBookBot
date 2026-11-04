@@ -42,6 +42,7 @@ async def main_menu(callback: types.CallbackQuery, state: FSMContext):
         " для спонтанных клиентов или запланировать отдых.\n\n"
         "👇 Выбери нужное действие:", reply_markup=main_menu_kb
     )
+    await callback.answer()
 
 @barber_router.callback_query(F.data.startswith("barber_cancel:"))
 async def choose_cancel_reason(callback: types.CallbackQuery):
@@ -74,7 +75,7 @@ async def process_cancel_reason(callback: types.CallbackQuery, session: AsyncSes
     booking_time = appointment.appointment_date.strftime("%d.%m.%Y в %H:%M")
 
     await session.delete(appointment)
-    await session.commit()
+    await session.flush()
 
     try:
         await callback.bot.send_message(
@@ -103,7 +104,8 @@ async def process_cancel_reason(callback: types.CallbackQuery, session: AsyncSes
             pass
 
     await callback.message.edit_text(
-        f"❌ <b>Запись #{booking_id} отменена.</b>\nПричина: {reason_text}\nКлиент и админ оповещены."
+        f"❌ <b>Запись #{booking_id} отменена.</b>\nПричина: {reason_text}\nКлиент и админ оповещены.",
+        reply_markup=back_to_main_menu_kb
     )
     await callback.answer("Запись отменена")
 
@@ -118,7 +120,7 @@ async def choosing_schedule_date(callback: types.CallbackQuery, state: FSMContex
     )
     await callback.answer()
 
-@barber_router.callback_query(StateFilter(BarberScheduledState.choosing_date, BarberWeekendState.choosing_date), F.data.startswith("dates_page:"))
+@barber_router.callback_query(StateFilter(BarberScheduledState.choosing_date, BarberWeekendState.choosing_date, BarberBlockedSlotsState.choosing_date), F.data.startswith("dates_page:"))
 async def paginate_schedule_dates(callback: types.CallbackQuery):
     offset = int(callback.data.split(":")[1])
     await callback.message.edit_reply_markup(
@@ -259,7 +261,7 @@ async def choosing_reason_weekend(callback: types.CallbackQuery, state: FSMConte
     reason_code = callback.data.split(":")[1]
     reason = REASONS_MAP_FOR_WEEKEND.get(reason_code)
     user_data = await state.get_data()
-    date_for_weekend = datetime.strptime(user_data["weekend_date"], "%d.%m.%Y").date()
+    date_for_weekend = datetime.strptime(user_data["weekend_date"], "%Y-%m-%d").date()
 
     await state.update_data(reason_for_weekend=reason)
     await state.set_state(BarberWeekendState.confirm_creation)
@@ -268,7 +270,7 @@ async def choosing_reason_weekend(callback: types.CallbackQuery, state: FSMConte
         text=f"📊 <b>Проверь данные твоей заявки</b>\n\n"
              f"Пожалуйста, убедись, что вся информация указана верно. \n"
              f"Если нужно что-то исправить, просто нажми кнопку «❌ Отменить заявку»\n\n"
-             f"Дата: {date_for_weekend}\n\n"
+             f"Дата: {date_for_weekend:%d.%m.%Y}\n\n"
              f"Причина: {reason}",
         reply_markup=confirm_weekend_kb
         )
@@ -279,8 +281,8 @@ async def confirm_creation_weekend(callback: types.CallbackQuery, state: FSMCont
     user_data = await state.get_data()
     barber_repo = BarberRepository(session)
     barber = await barber_repo.get_by_user_id(callback.from_user.id)
-    date_for_weekend = datetime.strptime(user_data["weekend_date"], "%d.%m.%Y").date()
-    reason = user_data["reason_weekend"]
+    date_for_weekend = datetime.strptime(user_data["weekend_date"], "%Y-%m-%d").date()
+    reason = user_data["reason_for_weekend"]
 
     created_weekend = await barber_repo.create_weekend_request(
         barber_id=barber.id,
@@ -299,7 +301,7 @@ async def confirm_creation_weekend(callback: types.CallbackQuery, state: FSMCont
             chat_id=admin_id,
             text=f"📅 <b>Новая заявка на выходной</b>\n\n"
                  f"<b>Барбер:</b> {barber.name}\n"
-                 f"<b>Дата: </b>{user_data['weekend_date']}\n"
+                 f"<b>Дата: </b>{date_for_weekend:%d.%m.%Y}\n"
                  f"<b>Причина: </b>{reason}",
             reply_markup=admin_weekend_request_kb(weekend_request_id=created_weekend.id)
         )
@@ -325,7 +327,7 @@ async def choosing_date_for_blocked_slot(callback: types.CallbackQuery, state: F
     )
     await callback.answer()
 
-@barber_router.callback_query(BarberBlockedSlotsState.choosing_date,BarberBlockedSlotsState.choosing_reason, F.data.startswith('select_date:'))
+@barber_router.callback_query(StateFilter(BarberBlockedSlotsState.choosing_date,BarberBlockedSlotsState.choosing_reason), F.data.startswith('select_date:'))
 async def choosing_slot_for_blocked(callback: types.CallbackQuery, state: FSMContext, session: AsyncSession):
     date_str = callback.data.split(':')[1]
     barber_repo = BarberRepository(session)

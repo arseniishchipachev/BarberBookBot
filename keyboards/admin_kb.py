@@ -232,6 +232,9 @@ barbers_menu_kb = InlineKeyboardMarkup(
         [
             InlineKeyboardButton(text="🛠 Изменить", callback_data="change_barber"),
             InlineKeyboardButton(text="⚒️ Добавить", callback_data="add_new_barber"),
+        ],
+        [
+            InlineKeyboardButton(text = "⬅️ Панель администратора", callback_data="admin_menu")
         ]
     ]
 )
@@ -239,7 +242,7 @@ barbers_menu_kb = InlineKeyboardMarkup(
 back_to_barbers_kb = InlineKeyboardMarkup(
     inline_keyboard=[
         [
-            InlineKeyboardButton(text="⚒️ Добавить", callback_data="change_barber")
+            InlineKeyboardButton(text="⚒️ Добавить", callback_data="add_new_barber")
         ],
         [
             InlineKeyboardButton(text="⬅️ Меню администратора", callback_data="admin_menu")
@@ -357,3 +360,36 @@ confirm_adding_new_barber_kb = InlineKeyboardMarkup(
         ]
     ]
 )
+
+def choose_request_kb(weekend_requests: list, names_barbers: dict[int, str]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+
+    for request in weekend_requests:
+        if request.id not in names_barbers:
+            continue
+
+        builder.row(
+            InlineKeyboardButton(
+                text=f"🛠 {names_barbers[request.id]} — {request.date.strftime('%d.%m.%Y')}",
+                callback_data=f"change_request:{request.id}"
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(
+            text="⬅️ Назад",
+            callback_data="admin_menu"
+        )
+    )
+    return builder.as_markup()
+
+
+def confirm_or_cancel_request_kb(request_id: int) -> InlineKeyboardMarkup:
+    buttons = [
+        [
+            InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"confirm_weekend_for_barber:{request_id}")
+        ],
+        [
+            InlineKeyboardButton(text="❌ Отклонить", callback_data=f"cancel_weekend_for_barber:{request_id}")
+        ]
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
