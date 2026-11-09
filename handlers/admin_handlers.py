@@ -87,7 +87,7 @@ async def confirm_barber_request(callback: types.CallbackQuery, session: AsyncSe
         try:
             await callback.bot.send_message(
                 chat_id=barber.user_id,
-                text=f"✅ Ваш выходной на {weekend_request.date:%d.%m.%Y} одобрен",
+                text=f"✅ Твой выходной на {weekend_request.date:%d.%m.%Y} одобрен",
             )
         except TelegramAPIError as error:
             logger.warning("Не удалось уведомить барбера %s: %s", barber.user_id, error)
@@ -114,7 +114,7 @@ async def cancel_barber_weekend(callback: types.CallbackQuery, session: AsyncSes
         try:
             await callback.bot.send_message(
                 chat_id=barber.user_id,
-                text=f"❌ Ваш выходной на {weekend_request.date:%d.%m.%Y} отклонен!\n\n"
+                text=f"❌ Твой выходной на {weekend_request.date:%d.%m.%Y} отклонен!\n\n"
                      "Напиши админу для выяснения деталей.",
             )
         except TelegramAPIError as error:
@@ -139,7 +139,7 @@ async def check_slots_today(callback: CallbackQuery, session: AsyncSession):
     if not slots_today:
         await callback.message.edit_text(
             text="😔 На сегодня нет записей",
-            reply_markup=admin_back_to_main_menu_kb
+            reply_markup=back_to_admin_menu_kb
         )
         await callback.answer()
         return
@@ -1238,8 +1238,8 @@ async def change_request(callback: CallbackQuery, session: AsyncSession):
              " Нажатие кнопки автоматически изменит рабочий график мастера в системе и базе данных.\n\n"
              "✨ <b>Детали заявки:</b>\n"
              f"<b>• Мастер: {escape(barber.name)}</b>\n"
-             f"<b>• Дата выходного: {request_data.date.strftime("%d.%m.%Y")}</b>\n"
-             f"<b>• Причина запроса: {request_data.reason_weekend}</b>\n\n"
+             f"<b>• Дата выходного: {request_data.date.strftime('%d.%m.%Y')}</b>\n"
+             f"<b>• Причина запроса: {request_data.reason_weekend or '—'}</b>\n\n"
              f"👇 Прими решение по заявке мастера:",
         reply_markup=confirm_or_cancel_request_kb(request_id)
     )

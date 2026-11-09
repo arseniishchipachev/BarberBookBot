@@ -18,6 +18,9 @@ from keyboards.barber_kb import main_menu_kb, get_cancel_reasons_kb, get_barber_
     get_schedule_day_kb, get_reason_for_weekend_kb, back_to_dates_or_schedule_kb, confirm_weekend_kb, \
     back_to_main_menu_kb, get_time_slots_for_block_kb, get_reason_for_blocked_slots_kb, final_blocked_slot_kb
 from keyboards.admin_kb import admin_weekend_request_kb
+import logging
+
+logger = logging.getLogger(__name__)
 
 barber_router = Router(name='barber')
 barber_router.message.filter(BarberFilter())
@@ -77,18 +80,19 @@ async def process_cancel_reason(callback: types.CallbackQuery, session: AsyncSes
     await session.delete(appointment)
     await session.flush()
 
-    try:
-        await callback.bot.send_message(
-            chat_id=client_id,
-            text=(
-                f"⚠️ <b>Запись отменена мастером!</b>\n\n"
-                f"Время: <b>{booking_time}</b>\n"
-                f"Причина: <i>{reason_text}</i>\n\n"
-                f"Пожалуйста, выберите другое удобное время."
+    if client_id:
+        try:
+            await callback.bot.send_message(
+                chat_id=client_id,
+                text=(
+                    f"⚠️ <b>Запись отменена мастером!</b>\n\n"
+                    f"Время: <b>{booking_time}</b>\n"
+                    f"Причина: <i>{reason_text}</i>\n\n"
+                    f"Пожалуйста, выберите другое удобное время."
+                )
             )
-        )
-    except TelegramAPIError:
-        pass
+        except TelegramAPIError:
+            pass
 
     for admin_id in config.tg_bot.admin_ids:
         try:
@@ -290,21 +294,24 @@ async def confirm_creation_weekend(callback: types.CallbackQuery, state: FSMCont
         reason=reason,
     )
 
+    for admin_id in config.tg_bot.admin_ids:
+        try:
+            await callback.bot.send_message(
+                chat_id=admin_id,
+                text=f"📅 <b>Новая заявка на выходной</b>\n\n"
+                     f"<b>Барбер:</b> {barber.name}\n"
+                     f"<b>Дата: </b>{date_for_weekend:%d.%m.%Y}\n"
+                     f"<b>Причина: </b>{reason}",
+                reply_markup=admin_weekend_request_kb(weekend_request_id=created_weekend.id)
+            )
+        except TelegramAPIError as error:
+            logger.warning("Не удалось уведомить админа %s: %s", admin_id, error)
+
     await callback.message.edit_text(
         text="🎉 Заявка успешно создана!\n\n"
              "Ожидай подтверждения администратором",
         reply_markup=back_to_main_menu_kb
     )
-
-    for admin_id in config.tg_bot.admin_ids:
-        await callback.bot.send_message(
-            chat_id=admin_id,
-            text=f"📅 <b>Новая заявка на выходной</b>\n\n"
-                 f"<b>Барбер:</b> {barber.name}\n"
-                 f"<b>Дата: </b>{date_for_weekend:%d.%m.%Y}\n"
-                 f"<b>Причина: </b>{reason}",
-            reply_markup=admin_weekend_request_kb(weekend_request_id=created_weekend.id)
-        )
 
     await state.clear()
     await callback.answer()
