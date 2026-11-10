@@ -2,22 +2,27 @@ from datetime import date, timedelta
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.dto import BarberDTO, ServiceDTO
-from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
 from utils.clock import now_local, today_local
 from services.slots import WORKING_HOURS
 
-main_menu_kb = InlineKeyboardMarkup(
-    inline_keyboard=[
-        [
-            InlineKeyboardButton(text="✂️ Выбрать услугу", callback_data="show_services"),
-            InlineKeyboardButton(text="📅 Мои записи", callback_data="my_bookings"),
-        ],
-        [
-            InlineKeyboardButton(text="🧔 Наши барберы", callback_data="show_team"),
-            InlineKeyboardButton(text="📍 Контакты и инфо", callback_data="show_info"),
-        ]
-    ]
-)
+def get_main_menu_kb(is_admin: bool) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+
+    builder.row(
+        InlineKeyboardButton(text="✂️ Выбрать услугу", callback_data="show_services"),
+        InlineKeyboardButton(text="📅 Мои записи", callback_data="my_bookings"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🧔 Наши барберы", callback_data="show_team"),
+        InlineKeyboardButton(text="📍 Контакты и инфо", callback_data="show_info"),
+    )
+
+    if is_admin:
+        builder.row(
+            InlineKeyboardButton(text="⚙️ Панель администратора", callback_data="admin_menu")
+        )
+
+    return builder.as_markup()
 
 check_book_kb = InlineKeyboardMarkup(
     inline_keyboard=[
@@ -167,10 +172,3 @@ def get_time_slots_kb(booked_slots: list[str]) -> InlineKeyboardMarkup:
     builder.adjust(3)
     builder.row(InlineKeyboardButton(text="⬅️ Выбрать другой день", callback_data="back_to_dates"))
     return builder.as_markup()
-
-client_reply_main_kb = ReplyKeyboardMarkup(
-    keyboard=[
-        [KeyboardButton(text="🏠 Главное меню")]
-    ],
-    resize_keyboard=True
-)

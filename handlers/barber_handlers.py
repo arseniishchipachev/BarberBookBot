@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from database.repository import BarberRepository
 from datetime import datetime
+from html import escape
+from keyboards.common import MAIN_MENU_TEXT, main_reply_kb
 from handlers.states import BarberScheduledState, BarberWeekendState, BarberBlockedSlotsState
 from keyboards.barber_kb import main_menu_kb, get_cancel_reasons_kb, get_barber_dates_kb, back_to_schedule_dates_kb, \
     get_schedule_day_kb, get_reason_for_weekend_kb, back_to_dates_or_schedule_kb, confirm_weekend_kb, \
@@ -26,14 +28,30 @@ barber_router = Router(name='barber')
 barber_router.message.filter(BarberFilter())
 barber_router.callback_query.filter(BarberFilter())
 
+@barber_router.message(F.text == MAIN_MENU_TEXT)
+async def main_menu_reply(message: types.Message, state: FSMContext):
+    await state.clear()
+    await message.answer(
+        text="👋 Привет, мастер! Это твоя рабочая панель управления.\n\n"
+             "Здесь ты можешь быстро настроить свой сегодняшний рабочий день, закрыть время\n"
+             " для спонтанных клиентов или запланировать отдых.\n\n"
+             "👇 Выбери нужное действие:",
+        reply_markup=main_menu_kb
+    )
+
 @barber_router.message(CommandStart())
 async def barber_command_start(message: types.Message, state: FSMContext):
     await state.clear()
     await message.answer(
         "👋 Привет, мастер! Это твоя рабочая панель управления.\n\n"
             "Здесь ты можешь быстро настроить свой сегодняшний рабочий день, закрыть время\n"
-            " для спонтанных клиентов или запланировать отдых.\n\n"
-            "👇 Выбери нужное действие:", reply_markup=main_menu_kb
+            " для спонтанных клиентов или запланировать отдых.",
+        reply_markup=main_reply_kb
+    )
+
+    await message.answer(
+        "👇 <b>Выбери нужное действие:</b>",
+        reply_markup=main_menu_kb
     )
 
 @barber_router.callback_query(F.data == "main_menu")
@@ -48,11 +66,16 @@ async def main_menu(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 @barber_router.callback_query(F.data.startswith("barber_cancel:"))
-async def choose_cancel_reason(callback: types.CallbackQuery):
+async def choose_cancel_reason(callback: types.CallbackQuery, session: AsyncSession):
     booking_id = int(callback.data.split(":")[1])
 
+    appointment: Appointment | None = await session.get(Appointment, booking_id)
+    if appointment is None:
+        await callback.answer("Запись уже была удалена.", show_alert=True)
+        return
+
     await callback.message.edit_text(
-        f"Укажите причину отмены записи #{booking_id}:",
+        f"Укажи причину отмены записи на {appointment.appointment_date:%d.%m в %H:%M}:",
         reply_markup=get_cancel_reasons_kb(booking_id)
     )
     await callback.answer()
@@ -94,12 +117,16 @@ async def process_cancel_reason(callback: types.CallbackQuery, session: AsyncSes
         except TelegramAPIError:
             pass
 
+    barber_repo = BarberRepository(session)
+    barber = await barber_repo.get_by_user_id(callback.from_user.id)
+    barber_name = escape(barber.name) if barber else "Мастер"
+
     for admin_id in config.tg_bot.admin_ids:
         try:
             await callback.bot.send_message(
                 chat_id=admin_id,
                 text=(
-                    f"🚨 <b>Мастер отменил запись #{booking_id}!</b>\n\n"
+                    f"🚨 <b>{barber_name} отменил запись на {booking_time}!</b>\n\n"
                     f"🕒 Время: {booking_time}\n"
                     f"❓ Причина: {reason_text}"
                 )
@@ -192,7 +219,7 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
 
             text_lines.append(
                 f"▫️ <b>{time_str}</b> — {service_title}\n"
-                f"   👤 {client_name} (Запись #{app.id})\n"
+                f"   👤 {client_name}\n"
             )
 
     await state.clear()

@@ -1,25 +1,5 @@
-from xml.sax.saxutils import escape
-
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
-
-from keyboards.barber_kb import back_to_main_menu_kb
-
-main_menu_kb = InlineKeyboardMarkup(
-    inline_keyboard=[
-        [
-            InlineKeyboardButton(text="✂️ Выбрать услугу", callback_data="show_services"),
-            InlineKeyboardButton(text="📅 Мои записи", callback_data="my_bookings"),
-        ],
-        [
-            InlineKeyboardButton(text="🧔 Наши барберы", callback_data="show_team"),
-            InlineKeyboardButton(text="📍 Контакты и инфо", callback_data="show_info"),
-        ],
-        [
-            InlineKeyboardButton(text = "⚙️ Панель администратора", callback_data="admin_menu")
-        ]
-    ]
-)
 
 admin_menu_kb = InlineKeyboardMarkup(
     inline_keyboard=[
@@ -32,7 +12,7 @@ admin_menu_kb = InlineKeyboardMarkup(
             InlineKeyboardButton(text="🏖 Заявки на выходные", callback_data="weekend_requests"),
         ],
         [
-            InlineKeyboardButton(text="👤 Режим клиента", callback_data="back_to_main_menu"),
+            InlineKeyboardButton(text="👤 Режим клиента", callback_data="to_main_menu"),
         ]
     ]
 )
@@ -41,8 +21,8 @@ def admin_weekend_request_kb(weekend_request_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="✅ Одобрить заявку", callback_data=f"confirm_weekend_for_barber: {weekend_request_id}"),
-                InlineKeyboardButton(text="❌ Отклонить заявку", callback_data=f"cancel_weekend_for_barber: {weekend_request_id}")
+                InlineKeyboardButton(text="✅ Одобрить заявку", callback_data=f"confirm_weekend_for_barber:{weekend_request_id}"),
+                InlineKeyboardButton(text="❌ Отклонить заявку", callback_data=f"cancel_weekend_for_barber:{weekend_request_id}")
             ]
         ]
     )
@@ -54,7 +34,7 @@ def slots_today_kb(booked_slots: list) -> InlineKeyboardMarkup:
         time_str = app.appointment_date.strftime("%H:%M")
         builder.row(
             InlineKeyboardButton(
-                text=f"❌ Отменить #{app.id} ({time_str})",
+                text=f"❌ {time_str} - {app.barber.full_name}",
                 callback_data=f"admin_cancel:{app.id}"
             )
         )
@@ -66,13 +46,6 @@ def slots_today_kb(booked_slots: list) -> InlineKeyboardMarkup:
     )
     return builder.as_markup()
 
-admin_back_to_main_menu_kb = InlineKeyboardMarkup(
-    inline_keyboard=[
-        [
-            InlineKeyboardButton(text='⬅️ Назад', callback_data="back_to_main_menu"),
-        ]
-    ]
-)
 
 services_menu_kb = InlineKeyboardMarkup(
     inline_keyboard=[
@@ -390,6 +363,17 @@ def confirm_or_cancel_request_kb(request_id: int) -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="❌ Отклонить", callback_data=f"cancel_weekend_for_barber:{request_id}")
+        ],
+        [
+            InlineKeyboardButton(text="⬅️ Назад", callback_data="weekend_requests")
         ]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+back_to_request_kb = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⬅️ К заявкам", callback_data="weekend_requests")
+        ]
+    ]
+)

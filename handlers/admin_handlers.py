@@ -1,57 +1,46 @@
 import logging
 import secrets
 
+from html import escape
 from aiogram import Router, F
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, Message
 from handlers.states import AdminChangeServiceState, AdminNewServiceState, AdminChangeBarberState, AdminNewBarberState
-from utils.clock import now_local, today_local
-from database.models import WeekendRequest, RequestStatus
+from keyboards.common import MAIN_MENU_TEXT
+from keyboards.client_kb import get_main_menu_kb
+from utils.clock import today_local
+from database.models import RequestStatus
 from database.repository import BarberRepository, AppointmentRepository, AppointmentStatus, ServiceRepository
 from filters.role import AdminFilter
-from aiogram.filters import CommandStart, StateFilter, callback_data
+from aiogram.filters import StateFilter
 from aiogram import types
 from aiogram.fsm.context import FSMContext
 from sqlalchemy.ext.asyncio import AsyncSession
 from aiogram.utils.deep_linking import create_start_link
-from keyboards.admin_kb import main_menu_kb, admin_menu_kb, admin_back_to_main_menu_kb, slots_today_kb, \
+from keyboards.admin_kb import admin_menu_kb, slots_today_kb, \
     services_menu_kb, add_service_or_back_to_admin_menu_kb, get_service_kb, back_to_choose_service_kb, get_field_kb \
     , get_new_category_kb, back_to_field_for_service_kb, confirm_change_service_kb, \
-    back_to_choosing_field_for_service_kb, back_to_admin_menu_kb, back_to_admin_menu_or_services_kb, \
+     back_to_admin_menu_kb, back_to_admin_menu_or_services_kb, \
     get_category_for_new_service_kb, back_to_category_services_kb, confirm_add_service_kb, barbers_menu_kb, \
     back_to_barbers_kb, get_all_barbers_kb \
     , back_to_barbers_or_admin_menu_kb, get_field_for_barber_kb, back_to_barbers_field_kb, get_available_barbers_kb, \
     confirm_change_barber_kb, back_to_all_barbers_or_admin_menu_kb, back_to_make_new_barber_kb, confirm_adding_new_barber_kb, \
-    choose_request_kb, confirm_or_cancel_request_kb
+    choose_request_kb, confirm_or_cancel_request_kb, back_to_request_kb
 
 admin_router = Router(name="admin")
 admin_router.message.filter(AdminFilter())
 admin_router.callback_query.filter(AdminFilter())
 
+logger = logging.getLogger(__name__)
 
-@admin_router.message(CommandStart())
-async def admin_command_start(message: types.Message, state: FSMContext):
+@admin_router.message(F.text == MAIN_MENU_TEXT)
+async def main_menu_reply(message: types.Message, state: FSMContext):
     await state.clear()
-
     await message.answer(
-        "👋 Привет! Я BarberBook Bot — твой личный помощник для быстрой записи на стрижку и уход.\n\n"
-        "Здесь ты можешь выбрать своего мастера, определиться с услугой и занять удобное время всего за пару кликов.\n\n"
-        "👇 Нажми кнопку ниже, чтобы начать!",
-        reply_markup=main_menu_kb
+        text="Здесь ты можешь выбрать интересующую тебя услугу и проверить свои актуальные записи к барберу\n\n"
+        "👇 <b>Выбери нужное действие:</b>",
+        reply_markup=get_main_menu_kb(True)
     )
-
-
-@admin_router.callback_query(F.data == 'back_to_main_menu')
-async def admin_main_menu(callback: CallbackQuery, state: FSMContext):
-    await state.clear()
-    await callback.message.edit_text(
-        text="👋 Привет! Я BarberBook Bot — твой личный помощник для быстрой записи на стрижку и уход.\n\n"
-             "Здесь ты можешь выбрать своего мастера, определиться с услугой и занять удобное время всего за пару кликов.\n\n"
-             "👇 Нажми кнопку ниже, чтобы начать!",
-        reply_markup=main_menu_kb
-    )
-    await callback.answer()
-
 
 @admin_router.callback_query(F.data == 'admin_menu')
 async def admin_menu(callback: CallbackQuery, state: FSMContext):
@@ -79,7 +68,7 @@ async def confirm_barber_request(callback: types.CallbackQuery, session: AsyncSe
 
     await callback.message.edit_text(
         text="✅ <b>Одобрено</b>",
-        reply_markup=admin_menu_kb
+        reply_markup=back_to_request_kb
         )
 
     barber = await barber_repo.get_barber_by_id(weekend_request.barber_id)
@@ -106,7 +95,7 @@ async def cancel_barber_weekend(callback: types.CallbackQuery, session: AsyncSes
 
     await callback.message.edit_text(
         text="❌ <b>Заявка отклонена!</b>",
-        reply_markup=admin_menu_kb
+        reply_markup=back_to_request_kb
     )
 
     barber = await barber_repo.get_barber_by_id(weekend_request.barber_id)
@@ -128,7 +117,7 @@ REASON_MAP = {
     'tech': '🛠 Технический блок'
 }
 
-from html import escape
+
 
 
 @admin_router.callback_query(F.data == "admin_slots_today")
@@ -166,10 +155,6 @@ async def check_slots_today(callback: CallbackQuery, session: AsyncSession):
     )
     await callback.answer()
 
-
-logger = logging.getLogger(__name__)
-
-
 @admin_router.callback_query(F.data.startswith("admin_cancel:"))
 async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
     appointment_id = int(callback.data.split(":")[1])
@@ -179,7 +164,7 @@ async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
     if appointment is None:
         await callback.message.edit_text(
             text="😔 Такой записи уже нет в базе.",
-            reply_markup=admin_back_to_main_menu_kb
+            reply_markup=back_to_admin_menu_kb
         )
         await callback.answer()
         return
@@ -229,7 +214,7 @@ async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
         except TelegramAPIError as error:
             logger.warning("Не удалось уведомить клиента %s: %s", client_tg_id, error)
 
-    await callback.message.edit_text(text=admin_text, reply_markup=admin_back_to_main_menu_kb)
+    await callback.message.edit_text(text=admin_text, reply_markup=back_to_admin_menu_kb)
     await callback.answer()
 
 

@@ -1,5 +1,5 @@
 from datetime import datetime, date
-from xml.sax.saxutils import escape
+from html import escape
 
 from aiogram import types, Router, F
 from aiogram.filters import CommandStart, StateFilter, CommandObject
@@ -8,14 +8,16 @@ from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
 from utils.clock import now_local
 from utils.clock import today_local
+from database.models import UserRole
 
 from database.dto import BookingDTO
 from database.repository import BarberRepository, ServiceRepository, UserRepository
 from services.slots import get_unavailable_slots, WORKING_HOURS
 from handlers.states import BookingState
+from keyboards.admin_kb import back_to_admin_menu_kb
 from keyboards.barber_kb import main_menu_kb as barber_menu_kb
-from keyboards.client_kb import client_reply_main_kb
-from keyboards.client_kb import main_menu_kb as inline_main_kb
+from keyboards.common import MAIN_MENU_TEXT, main_reply_kb
+from keyboards.client_kb import get_main_menu_kb
 from keyboards.client_kb import services_kb as inline_services_kb
 from keyboards.client_kb import show_info_kb as inline_show_info_kb
 from keyboards.barber_kb import get_cancel_booking_by_barber_kb
@@ -34,8 +36,16 @@ from keyboards.client_kb import (
 user_private_router = Router()
 
 @user_private_router.message(CommandStart(deep_link=True))
-async def start_with_invite(message: Message, command: CommandObject, session: AsyncSession):
+async def start_with_invite(message: Message, command: CommandObject, session: AsyncSession, user_role: UserRole):
     token = command.args
+    if user_role == UserRole.ADMIN:
+        await message.answer(
+            text="⚠️ <b>Это ссылка-приглашение для барбера.</b>\n\n"
+                 "Перешли её мастеру, которого хочешь добавить в систему.",
+            reply_markup=back_to_admin_menu_kb
+        )
+        return
+
     user_repo = UserRepository(session)
     user = await user_repo.get_or_create(
         tg_id=message.from_user.id,
@@ -54,39 +64,48 @@ async def start_with_invite(message: Message, command: CommandObject, session: A
         await message.answer(
             text=f"✅ Привет, {name}!\n\n"
                  f"Твой аккаунт привязан, теперь тебе доступна панель барбера.",
+            reply_markup=main_reply_kb
+        )
+        await message.answer(
+            text="👇 <b>Выбери нужное действие:</b>",
             reply_markup=barber_menu_kb
         )
 
 @user_private_router.message(CommandStart())
-async def command_start(message: types.Message, session: AsyncSession):
+async def command_start(message: types.Message, state: FSMContext, session: AsyncSession, user_role: UserRole):
+    await state.clear()
+
     user_repo = UserRepository(session)
     await user_repo.get_or_create(
         tg_id=message.from_user.id,
         full_name=message.from_user.full_name,
     )
+
     await message.answer(
         "👋 Привет! Я BarberBook Bot — твой личный помощник для быстрой записи на стрижку и уход.\n\n"
-        "Здесь ты можешь выбрать своего мастера, определиться с услугой и занять удобное время всего за пару кликов.\n\n"
-        "👇 Нажми кнопку ниже, чтобы начать!",
-        reply_markup=client_reply_main_kb
+        "Здесь ты можешь выбрать своего мастера, определиться с услугой и занять удобное время всего за пару кликов.",
+        reply_markup=main_reply_kb
+    )
+    await message.answer(
+        "👇 <b>Выбери нужное действие:</b>",
+        reply_markup=get_main_menu_kb(user_role == UserRole.ADMIN)
     )
 
-
-@user_private_router.message(F.text == '🏠 Главное меню')
-async def command_main_menu(message: types.Message):
+@user_private_router.message(F.text == MAIN_MENU_TEXT)
+async def command_main_menu(message: types.Message, state: FSMContext, user_role: UserRole):
+    await state.clear()
     await message.answer(
         "Здесь ты можешь выбрать интересующую тебя услугу и проверить свои актуальные записи к барберу\n\n"
         "👇 <b>Выбери нужное действие:</b>",
-        reply_markup=inline_main_kb
+        reply_markup=get_main_menu_kb(user_role == UserRole.ADMIN)
     )
 
-
 @user_private_router.callback_query(F.data == 'to_main_menu')
-async def process_to_main_menu(callback: types.CallbackQuery, state: FSMContext):
+async def process_to_main_menu(callback: types.CallbackQuery, state: FSMContext, user_role: UserRole):
     await state.clear()
     await callback.message.edit_text(
         text="Здесь ты можешь выбрать интересующую тебя услугу и проверить свои актуальные записи:\n\n👇 <b>Выбери нужное действие:</b>",
-        reply_markup=inline_main_kb
+        reply_markup=get_main_menu_kb(user_role == UserRole.ADMIN)
     )
     await callback.answer()
 
@@ -411,7 +430,7 @@ async def cancel_booking(callback: types.CallbackQuery, state: FSMContext):
 @user_private_router.callback_query(F.data == 'show_info')
 async def show_info(callback: types.CallbackQuery):
     text = (
-        "💈 <b>О барбершопе BarberBook</b>\n"
+        "💈 <b>О барбершопе BarberBook</b>\n\n"
         "Мы — пространство стиля, комфорта и классических традиций бритья.\n\n"
         "📍 <b>Наш адрес:</b> ул. Маяковская, д. 10 (3 минуты пешком)\n"
         "⏰ <b>График работы:</b> Каждый день с 10:00 до 22:00\n"
