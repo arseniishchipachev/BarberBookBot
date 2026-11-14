@@ -30,7 +30,6 @@ class AdminNewBarberState(StatesGroup):
 
 class AdminScheduleState(StatesGroup):
     choosing_barber = State()
-    choosing_field = State()
     choosing_start_date = State()
     waiting_for_work_days = State()
     waiting_for_days_off = State()

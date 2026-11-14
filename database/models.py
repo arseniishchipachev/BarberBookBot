@@ -1,6 +1,6 @@
 from enum import StrEnum
 
-from sqlalchemy import BigInteger, Boolean, String, ForeignKey, DateTime, func, Enum, Date, Time, UniqueConstraint, Index,  text
+from sqlalchemy import BigInteger, Boolean, String, ForeignKey, DateTime, func, Enum, Date, Time, UniqueConstraint, Index,  text, Integer
 from sqlalchemy.orm import Mapped, relationship, mapped_column
 from datetime import datetime, date, time
 from database.database import Base
@@ -59,6 +59,7 @@ class Barber(Base):
     schedules: Mapped[list["Schedule"]] = relationship(back_populates="barber", cascade="all, delete-orphan")
     weekend_requests: Mapped[list["WeekendRequest"]] = relationship(back_populates="barber", cascade="all, delete-orphan")
     appointments: Mapped[list["Appointment"]] = relationship(back_populates="barber")
+    shift_patterns: Mapped[list["ShiftPattern"]] = relationship(back_populates="barber", cascade="all, delete-orphan")
 
 class ServiceCategory(Base):
     __tablename__ = 'category_services'
@@ -126,3 +127,17 @@ class Appointment(Base):
     user: Mapped["User"] = relationship(back_populates="appointments")
     barber: Mapped["Barber"] = relationship(back_populates="appointments")
     service: Mapped["Service"] = relationship(back_populates="appointments")
+
+class ShiftPattern(Base):
+    __tablename__ = "shift_patterns"
+    __table_args__ = (UniqueConstraint("barber_id", "start_date", name="uq_shift_patterns_barber_start"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    work_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    off_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_time: Mapped[time] = mapped_column(Time, nullable=False)
+    end_time: Mapped[time] = mapped_column(Time, nullable=False)
+
+    barber_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("barbers.id", ondelete="CASCADE"), nullable=False)
+    barber: Mapped["Barber"] = relationship(back_populates="shift_patterns")
