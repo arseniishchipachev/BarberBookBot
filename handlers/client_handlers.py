@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from utils.clock import now_local
 from utils.clock import today_local
 from database.models import UserRole
-from services.schedule import get_work_day
+from services.schedule import get_work_day, get_working_dates
 from database.dto import BookingDTO
 from database.repository import BarberRepository, ServiceRepository, UserRepository
 from services.slots import get_unavailable_slots, WORKING_HOURS
@@ -191,9 +191,22 @@ async def select_barber(callback: types.CallbackQuery, state: FSMContext, sessio
     barber_repo = BarberRepository(session)
     if user_data.get('flow') == 'from_barber':
         await state.set_state(BookingState.choosing_date)
+        barber_id = user_data['barber_id']
+        working_dates = await get_working_dates(barber_repo, barber_id, 0)
+
+        if not working_dates:
+            working_dates = await get_working_dates(barber_repo, barber_id, 1)
+            await callback.message.edit_text(
+                text="<b>🗒 На этой неделе у мастера нет рабочих дней.\n\n"
+                     "Список свободных дат отображается со следующей недели:</b> 👇",
+                reply_markup=get_dates_kb(1, working_dates)
+            )
+            await callback.answer()
+            return
+
         await callback.message.edit_text(
             text=f"✂️ <b>Выбрана услуга:</b> {service.service_name} ({service.price} ₽)\n\n👇 <b>Выберите дату записи:</b>",
-            reply_markup=get_dates_kb()
+            reply_markup=get_dates_kb(0, working_dates)
         )
     else:
         await state.set_state(BookingState.choosing_barber)
@@ -226,14 +239,27 @@ async def back_to_services(callback: types.CallbackQuery, state: FSMContext, ses
 
 
 @user_private_router.callback_query(BookingState.choosing_barber, F.data.startswith('select_barber:'))
-async def process_barber_selected(callback: types.CallbackQuery, state: FSMContext):
+async def process_barber_selected(callback: types.CallbackQuery, state: FSMContext, session: AsyncSession):
     barber_id = int(callback.data.split(':')[1])
     await state.update_data(barber_id=barber_id)
     await state.set_state(BookingState.choosing_date)
+    barber_repo = BarberRepository(session)
+
+    working_dates = await get_working_dates(barber_repo, barber_id, 0)
+
+    if not working_dates:
+        working_dates = await get_working_dates(barber_repo, barber_id, 1)
+        await callback.message.edit_text(
+            text="<b>🗒 На этой неделе у мастера нет рабочих дней.\n\n"
+                 "Список свободных дат отображается со следующей недели:</b> 👇",
+            reply_markup=get_dates_kb(1, working_dates)
+        )
+        await callback.answer()
+        return
 
     await callback.message.edit_text(
         text="👇 <b>Выберите удобную дату:</b>",
-        reply_markup=get_dates_kb()
+        reply_markup=get_dates_kb(0, working_dates)
     )
     await callback.answer()
 
@@ -263,9 +289,26 @@ async def back_to_barbers(callback: types.CallbackQuery, state: FSMContext, sess
 
 
 @user_private_router.callback_query(BookingState.choosing_date, F.data.startswith('dates_page:'))
-async def process_dates_pagination(callback: types.CallbackQuery):
+async def process_dates_pagination(callback: types.CallbackQuery, state: FSMContext, session: AsyncSession):
     page = int(callback.data.split(':')[1])
-    await callback.message.edit_reply_markup(reply_markup=get_dates_kb(week_offset=page))
+
+    user_data = await state.get_data()
+    barber_id = user_data['barber_id']
+    barber_repo = BarberRepository(session)
+
+    working_dates = await get_working_dates(barber_repo, barber_id, page)
+    if not working_dates:
+        await callback.message.edit_text(
+            text="<b>На этой неделе у мастера нет рабочих дней. Выбери другую неделю </b>👇",
+            reply_markup=get_dates_kb(page, working_dates)
+        )
+        await callback.answer()
+        return
+
+    await callback.message.edit_text(
+        text="👇 <b>Выберите удобную дату:</b>",
+        reply_markup=get_dates_kb(page, working_dates)
+    )
     await callback.answer()
 
 
@@ -311,10 +354,26 @@ async def process_date_selected(callback: types.CallbackQuery, state: FSMContext
 
 
 @user_private_router.callback_query(BookingState.choosing_time, F.data == 'back_to_dates')
-async def back_to_dates(callback: types.CallbackQuery):
+async def back_to_dates(callback: types.CallbackQuery, state: FSMContext, session: AsyncSession):
+    await state.set_state(BookingState.choosing_date)
+    user_data = await state.get_data()
+    barber_id = user_data["barber_id"]
+    barber_repo = BarberRepository(session)
+
+    working_dates = await get_working_dates(barber_repo, barber_id, 0)
+    if not working_dates:
+        working_dates = await get_working_dates(barber_repo, barber_id, 1)
+        await callback.message.edit_text(
+            text="<b>🗒 На этой неделе у мастера нет рабочих дней.\n\n"
+                 "Список свободных дат отображается со следующей недели:</b> 👇",
+            reply_markup=get_dates_kb(1, working_dates)
+        )
+        await callback.answer()
+        return
+
     await callback.message.edit_text(
         text="👇 <b>Выберите удобную дату:</b>",
-        reply_markup=get_dates_kb()
+        reply_markup=get_dates_kb(0, working_dates)
     )
     await callback.answer()
 

@@ -113,13 +113,15 @@ def get_user_bookings_kb(bookings) -> InlineKeyboardMarkup:
 RU_WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
 
-def get_dates_kb(week_offset: int = 0) -> InlineKeyboardMarkup:
+def get_dates_kb(week_offset: int = 0, working_dates = None) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     today = today_local()
     start_day = today + timedelta(days=week_offset * 7)
 
-    for i in range(5):
+    for i in range(7):
         day = start_day + timedelta(days=i)
+        if working_dates and day not in working_dates:
+            continue
         day_str = day.strftime("%Y-%m-%d")
         day_month = day.strftime("%d.%m")
         weekday = RU_WEEKDAYS[day.weekday()]

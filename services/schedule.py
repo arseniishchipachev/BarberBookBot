@@ -1,5 +1,6 @@
-from datetime import date, time
+from datetime import date, time, timedelta
 from dataclasses import dataclass
+from utils.clock import today_local
 from database.repository import BarberRepository
 
 DEFAULT_START_TIME = time(10, 0)
@@ -50,3 +51,16 @@ async def get_work_day(barber_repo: BarberRepository, barber_id: int, target_dat
         start_time=DEFAULT_START_TIME,
         end_time=DEFAULT_END_TIME,
     )
+
+async def get_working_dates(barber_repo: BarberRepository, barber_id: int, week_offset: int) -> list[date]:
+    today = today_local()
+    start_day = today + timedelta(days=week_offset * 7)
+    working_dates = []
+
+    for i in range(7):
+        day = start_day + timedelta(days=i)
+        work_day = await get_work_day(barber_repo, barber_id, day)
+        if work_day.is_working:
+            working_dates.append(day)
+
+    return working_dates
