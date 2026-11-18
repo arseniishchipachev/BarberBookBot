@@ -1,12 +1,13 @@
 from sqlalchemy import select, func, update
-from datetime import date, datetime
+from datetime import date, datetime, time
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 
 from database.models import Barber, Service, ServiceCategory, Appointment, User, Schedule, WeekendRequest, \
-    RequestStatus, AppointmentStatus, BlockReason, UserRole
-from .dto import BarberDTO, BookingDTO, ServiceDTO, UserDTO, WeekendRequestDTO
+    RequestStatus, AppointmentStatus, BlockReason, UserRole, ShiftPattern
+from .dto import BarberDTO, BookingDTO, ServiceDTO, UserDTO, WeekendRequestDTO, ShiftPatternDTO
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 BARBER_DTO_TO_COLUMN = {
     "name": "full_name",
@@ -14,6 +15,8 @@ BARBER_DTO_TO_COLUMN = {
     "description": "description",
     "is_available": "is_available",
 }
+
+
 class BarberRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -85,6 +88,78 @@ class BarberRepository:
         )
         return barber_id is not None
 
+    async def get_active_pattern(self, barber_id: int, target_date: date) -> ShiftPatternDTO | None:
+        """Получить шаблон смен, который действует на указанную дату"""
+        stmt = (
+            select(ShiftPattern)
+            .where(
+                ShiftPattern.barber_id == barber_id,
+                ShiftPattern.start_date <= target_date,
+            )
+            .order_by(ShiftPattern.start_date.desc())
+            .limit(1)
+        )
+        pattern = await self.session.scalar(stmt)
+        if pattern is None:
+            return None
+
+        return ShiftPatternDTO(
+            id=pattern.id,
+            barber_id=pattern.barber_id,
+            start_date=pattern.start_date,
+            work_days=pattern.work_days,
+            off_days=pattern.off_days,
+            start_time=pattern.start_time,
+            end_time=pattern.end_time,
+        )
+
+    async def save_shift_pattern(
+            self,
+            barber_id: int,
+            start_date: date,
+            work_days: int,
+            off_days: int,
+            start_time: time,
+            end_time: time,
+    ) -> None:
+        """Сохранить шаблон смен. Если шаблон с такой датой начала уже есть — заменить его"""
+        stmt = (
+            pg_insert(ShiftPattern)
+            .values(
+                barber_id=barber_id,
+                start_date=start_date,
+                work_days=work_days,
+                off_days=off_days,
+                start_time=start_time,
+                end_time=end_time,
+            )
+            .on_conflict_do_update(
+                constraint="uq_shift_patterns_barber_start",
+                set_={
+                    "work_days": work_days,
+                    "off_days": off_days,
+                    "start_time": start_time,
+                    "end_time": end_time,
+                },
+            )
+        )
+        await self.session.execute(stmt)
+
+    async def get_booked_dates_from(self, barber_id: int, from_date: date) -> list[date]:
+        stmt = (
+            select(func.date(Appointment.appointment_date)
+                   ).
+            where(
+                Appointment.barber_id == barber_id,
+                Appointment.status == AppointmentStatus.CONFIRMED,
+                func.date(Appointment.appointment_date) >= from_date
+            ).
+            distinct().
+            order_by(func.date(Appointment.appointment_date))
+        )
+        result = await self.session.scalars(stmt)
+        booked_dates = list(result.all())
+        return booked_dates
 
     async def get_all_barbers(self) -> list[BarberDTO]:
         """Получить всех мастеров."""
@@ -200,11 +275,11 @@ class BarberRepository:
         await self.session.flush()
 
         return WeekendRequestDTO(
-                id=new_request.id,
-                barber_id=new_request.barber_id,
-                date=new_request.date,
-                reason_weekend=new_request.reason_weekend,
-                request_status=new_request.request_status.value
+            id=new_request.id,
+            barber_id=new_request.barber_id,
+            date=new_request.date,
+            reason_weekend=new_request.reason_weekend,
+            request_status=new_request.request_status.value
         )
 
     async def get_weekend_requests(self) -> list[WeekendRequestDTO]:
@@ -237,8 +312,6 @@ class BarberRepository:
             reason_weekend=request.reason_weekend,
             request_status=request.request_status,
         )
-
-
 
     async def approve_weekend_request(self, request_id: int) -> WeekendRequest | None:
         """Создать выходной после подтверждения"""
@@ -285,7 +358,6 @@ class BarberRepository:
         )
         return await self.session.scalar(stmt)
 
-
     async def get_user_bookings(self, user_id: int):
         """Возвращает список активных записей пользователя вместе с инфой о мастере и услуге."""
         stmt = (
@@ -326,6 +398,7 @@ class BarberRepository:
             await self.session.flush()
             return True
         return False
+
 
 class ServiceRepository:
     def __init__(self, session: AsyncSession):
@@ -434,6 +507,7 @@ class ServiceRepository:
         )
         return service_id is not None
 
+
 class UserRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -492,6 +566,7 @@ class UserRepository:
         user.phone = phone
         await self.session.flush()
         return True
+
 
 class AppointmentRepository:
     def __init__(self, session: AsyncSession):

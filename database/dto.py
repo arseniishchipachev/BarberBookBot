@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, date
+from datetime import datetime, date, time
 
 @dataclass
 class BarberDTO:
@@ -40,3 +40,13 @@ class WeekendRequestDTO:
     date: date
     reason_weekend: str | None
     request_status: str
+
+@dataclass
+class ShiftPatternDTO:
+    id: int
+    barber_id: int
+    start_date: date
+    work_days: int
+    off_days: int
+    start_time: time
+    end_time: time

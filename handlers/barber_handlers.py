@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 from database.repository import BarberRepository
 from datetime import datetime
 from html import escape
+from services.schedule import get_work_day
 from keyboards.common import MAIN_MENU_TEXT, main_reply_kb
 from handlers.states import BarberScheduledState, BarberWeekendState, BarberBlockedSlotsState
 from keyboards.barber_kb import main_menu_kb, get_cancel_reasons_kb, get_barber_dates_kb, back_to_schedule_dates_kb, \
@@ -173,9 +174,9 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
 
     formatted_date = selected_date.strftime("%d.%m.%Y")
 
-    schedule = await barber_repo.get_schedule_for_date(barber.id, selected_date)
+    work_day = await get_work_day(barber_repo, barber.id, selected_date)
 
-    if schedule is not None and not schedule.is_working_day:
+    if not work_day.is_working:
         await state.clear()
         await callback.message.edit_text(
             text=f"<b>📅 Расписание на {formatted_date}</b>\n\n"
@@ -199,10 +200,7 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
     result = await session.scalars(stmt)
     appointments: list[Appointment] = list(result.all())
 
-    if schedule is not None and schedule.start_time and schedule.end_time:
-        work_hours = f"{schedule.start_time:%H:%M} - {schedule.end_time:%H:%M}"
-    else:
-        work_hours = "10:00 - 22:00"
+    work_hours = f"{work_day.start_time:%H:%M} - {work_day.end_time:%H:%M}"
     text_lines = [
         f"<b>📅 Расписание на {formatted_date}:</b>",
         f"⏰ Смена: <b>{work_hours}</b>\n"
@@ -372,19 +370,20 @@ async def choosing_slot_for_blocked(callback: types.CallbackQuery, state: FSMCon
         return
 
     target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-    schedule = await barber_repo.get_schedule_for_date(barber.id, target_date)
-    unavailable_slots = await get_unavailable_slots(barber_repo, barber.id, target_date)
+    work_day = await get_work_day(barber_repo, barber.id, target_date)
 
-    if schedule is not None and not schedule.is_working_day:
+    if not work_day.is_working:
         await callback.answer(
             "😴 У тебя в этот день выходной! Пожалуйста, выбери другую дату.",
             show_alert=True
         )
         return
 
+    unavailable_slots = await get_unavailable_slots(barber_repo, barber.id, target_date)
+
     if all(slot in unavailable_slots for slot in WORKING_HOURS):
         await callback.answer(
-            "😔 На этот день свободного времени не осталось. Пожалуйста, выберите другую дату.",
+            "😔 На этот день свободного времени не осталось. Пожалуйста, выбери другую дату.",
             show_alert=True
         )
         return

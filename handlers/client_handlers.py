@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from utils.clock import now_local
 from utils.clock import today_local
 from database.models import UserRole
-
+from services.schedule import get_work_day
 from database.dto import BookingDTO
 from database.repository import BarberRepository, ServiceRepository, UserRepository
 from services.slots import get_unavailable_slots, WORKING_HOURS
@@ -280,9 +280,9 @@ async def process_date_selected(callback: types.CallbackQuery, state: FSMContext
 
     barber_repo = BarberRepository(session)
 
-    schedule = await barber_repo.get_schedule_for_date(barber_id, target_date)
+    work_day = await get_work_day(barber_repo,barber_id, target_date)
 
-    if schedule is not None and not schedule.is_working_day:
+    if not work_day.is_working:
         await callback.answer(
             "😴 У мастера в этот день выходной! Пожалуйста, выберите другую дату.",
             show_alert=True
@@ -298,10 +298,7 @@ async def process_date_selected(callback: types.CallbackQuery, state: FSMContext
         )
         return
 
-    if schedule is not None and schedule.start_time and schedule.end_time:
-        work_hours = f"{schedule.start_time:%H:%M} - {schedule.end_time:%H:%M}"
-    else:
-        work_hours = "10:00 - 22:00"
+    work_hours = f"{work_day.start_time:%H:%M} - {work_day.end_time:%H:%M}"
 
     await callback.message.edit_text(
         text=f"Выбрана дата: <b>{target_date.strftime('%d.%m.%Y')}</b>\n"
