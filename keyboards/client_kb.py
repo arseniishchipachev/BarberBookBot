@@ -39,6 +39,8 @@ services_kb = InlineKeyboardMarkup(
         ],
         [
             InlineKeyboardButton(text="🧴 Уход и Комплексы", callback_data="category_care_packages"),
+        ],
+        [
             InlineKeyboardButton(text="⬅️ Главное меню", callback_data="to_main_menu"),
         ]
     ]

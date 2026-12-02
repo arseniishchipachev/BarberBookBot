@@ -145,6 +145,23 @@ class BarberRepository:
         )
         await self.session.execute(stmt)
 
+    async def set_working_day(self, barber_id: int, target_date: date, start_time: time, end_time: time) -> None:
+        stmt = pg_insert(Schedule).values(
+            barber_id=barber_id,
+            date=target_date,
+            start_time=start_time,
+            end_time=end_time,
+            is_working_day=True
+        ).on_conflict_do_update(
+            index_elements=["barber_id", "date"],
+            set_={
+                "is_working_day": True,
+                "start_time": start_time,
+                "end_time": end_time
+            }
+        )
+        await self.session.execute(stmt)
+
     async def get_booked_dates_from(self, barber_id: int, from_date: date) -> list[date]:
         stmt = (
             select(func.date(Appointment.appointment_date)

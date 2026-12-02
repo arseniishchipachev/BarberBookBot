@@ -449,7 +449,7 @@ async def confirm_booking(callback: types.CallbackQuery, state: FSMContext, sess
 
     await callback.message.edit_text(
         text=f"🎉 <b>Вы успешно записаны!</b>\n\nЖдем вас {booking_dt.strftime('%d.%m.%Y в %H:%M')}.",
-        reply_markup=None
+        reply_markup=check_book_kb
     )
 
     barber = await barber_repo.get_barber_by_id(user_data["barber_id"])

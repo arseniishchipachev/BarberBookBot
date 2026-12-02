@@ -30,11 +30,11 @@ class AdminNewBarberState(StatesGroup):
 
 class AdminScheduleState(StatesGroup):
     choosing_barber = State()
+    choosing_template = State()
+    waiting_for_work_days_and_days_off = State()
     choosing_start_date = State()
-    waiting_for_work_days = State()
-    waiting_for_days_off = State()
-    choosing_start_time = State()
-    choosing_end_time = State()
+    choosing_hours = State()
+    choosing_start_time_and_end_time = State()
     confirm = State()
 
 class AdminChangeBarberState(StatesGroup):

@@ -64,3 +64,21 @@ async def get_working_dates(barber_repo: BarberRepository, barber_id: int, week_
             working_dates.append(day)
 
     return working_dates
+
+async def keep_booked_days_working(barber_repo: BarberRepository, barber_id: int, from_date: date) -> list[date]:
+    booked_dates = await barber_repo.get_booked_dates_from(barber_id, from_date)
+    kept_dates = []
+
+    for booked_date in booked_dates:
+        schedule = await barber_repo.get_schedule_for_date(barber_id, booked_date)
+        if schedule:
+            continue
+
+        work_day = await get_work_day(barber_repo, barber_id, booked_date)
+        if work_day.is_working:
+            continue
+
+        await barber_repo.set_working_day(barber_id, booked_date, work_day.start_time, work_day.end_time)
+        kept_dates.append(booked_date)
+
+    return kept_dates

@@ -5,15 +5,17 @@ from html import escape
 from aiogram import Router, F
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, Message
-from handlers.states import AdminChangeServiceState, AdminNewServiceState, AdminChangeBarberState, AdminNewBarberState
+from handlers.states import AdminChangeServiceState, AdminNewServiceState, AdminChangeBarberState, AdminNewBarberState, AdminScheduleState
 from keyboards.common import MAIN_MENU_TEXT
 from keyboards.client_kb import get_main_menu_kb
 from utils.clock import today_local
+from services.schedule import DEFAULT_START_TIME, DEFAULT_END_TIME, keep_booked_days_working
 from database.models import RequestStatus
 from database.repository import BarberRepository, AppointmentRepository, AppointmentStatus, ServiceRepository
 from filters.role import AdminFilter
 from aiogram.filters import StateFilter
 from aiogram import types
+from datetime import date, time, timedelta
 from aiogram.fsm.context import FSMContext
 from sqlalchemy.ext.asyncio import AsyncSession
 from aiogram.utils.deep_linking import create_start_link
@@ -25,7 +27,8 @@ from keyboards.admin_kb import admin_menu_kb, slots_today_kb, \
     back_to_barbers_kb, get_all_barbers_kb \
     , back_to_barbers_or_admin_menu_kb, get_field_for_barber_kb, back_to_barbers_field_kb, get_available_barbers_kb, \
     confirm_change_barber_kb, back_to_all_barbers_or_admin_menu_kb, back_to_make_new_barber_kb, confirm_adding_new_barber_kb, \
-    choose_request_kb, confirm_or_cancel_request_kb, back_to_request_kb
+    choose_request_kb, confirm_or_cancel_request_kb, back_to_request_kb, get_barbers_for_schedule, choose_schedule_kb, get_schedule_dates_kb, \
+    choose_work_time_kb, confirm_make_schedule_kb, back_to_schedule_templates_kb, back_to_choose_work_time_kb
 
 admin_router = Router(name="admin")
 admin_router.message.filter(AdminFilter())
@@ -710,7 +713,7 @@ async def confirm_adding_service(callback: CallbackQuery, state: FSMContext, ses
 
 
 @admin_router.callback_query(AdminNewServiceState.confirm, F.data == "cancel_adding_service")
-async def cancel_adding_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+async def cancel_adding_service(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
         text="🛑 <b>Процесс создания новой услуги полностью отменен.</b>",
@@ -1227,5 +1230,343 @@ async def change_request(callback: CallbackQuery, session: AsyncSession):
              f"<b>• Причина запроса: {request_data.reason_weekend or '—'}</b>\n\n"
              f"👇 Прими решение по заявке мастера:",
         reply_markup=confirm_or_cancel_request_kb(request_id)
+    )
+    await callback.answer()
+
+@admin_router.callback_query(F.data == "make_schedule")
+async def choose_barber_for_schedule(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    await state.set_state(AdminScheduleState.choosing_barber)
+
+    barber_repo = BarberRepository(session)
+    all_barbers = await barber_repo.get_all_barbers()
+
+    if not all_barbers:
+        await callback.message.edit_text(
+            text="😔 <b>На данный момент в базе нет барберов</b>",
+            reply_markup=back_to_barbers_kb
+        )
+        await callback.answer()
+        return
+
+    text_lines = ["📆 <b>Выбери интересующего барбера, чтобы задать ему график</b>"]
+    for barber in all_barbers:
+        name = escape(barber.name)
+        text_lines.append(f"👤 <b>{name}</b>\n\n")
+
+    await callback.message.edit_text(
+        text="".join(text_lines),
+        reply_markup=get_barbers_for_schedule(all_barbers)
+    )
+    await callback.answer()
+
+@admin_router.callback_query(StateFilter(AdminScheduleState.choosing_barber, AdminScheduleState.waiting_for_work_days_and_days_off), F.data.startswith("make_schedule_for:"))
+async def process_barber_for_schedule(callback: CallbackQuery, state: FSMContext):
+    barber_id = int(callback.data.split(":")[1])
+    await state.update_data(barber_id=barber_id)
+
+    await state.set_state(AdminScheduleState.choosing_template)
+    await callback.message.edit_text(
+        text="🗓 <b>Выбор графика:</b>\n\n"
+             "В этом меню ты можешь выбрать график для барбера из "
+             "предложенных вариантов или сделать свой.\n\n"
+             "👇 <b>Выбери подходящий вариант:</b>",
+        reply_markup=choose_schedule_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(AdminScheduleState.choosing_template, F.data == "make_new_template")
+async def process_making_new_schedule(callback: CallbackQuery, state: FSMContext):
+    user_data = await state.get_data()
+    barber_id = user_data["barber_id"]
+
+    await state.set_state(AdminScheduleState.waiting_for_work_days_and_days_off)
+    await callback.message.edit_text(
+        text="✏️ <b>Создание персонального графика</b>\n\n"
+             "Для создания персонального графика необходимо указать рабочие дни и выходные. "
+             "Отправь график в формате <b>N/M</b>, где N — рабочие дни подряд, M — выходные дни. "
+             "Каждое значение от 1 до 14.\n\n"
+             "Пример: <code>4/3</code>",
+        reply_markup=back_to_schedule_templates_kb(barber_id)
+    )
+    await callback.answer()
+
+@admin_router.message(AdminScheduleState.waiting_for_work_days_and_days_off, F.text)
+async def waiting_value_for_making_schedule(message: Message, state: FSMContext):
+    new_template = message.text.strip()
+    user_data = await state.get_data()
+    barber_id = user_data["barber_id"]
+
+    if not new_template:
+        await message.answer(
+            text="😔 Значение не может быть пустым. Отправь его ещё раз:",
+            reply_markup=back_to_schedule_templates_kb(barber_id)
+        )
+        return
+
+    parts = new_template.split("/")
+
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        await message.answer(
+            text="😔 Неверный формат. Отправь график в формате <b>N/M</b>, например: <code>4/3</code>",
+            reply_markup=back_to_schedule_templates_kb(barber_id)
+        )
+        return
+
+    work_days = int(parts[0])
+    off_days = int(parts[1])
+
+    if not 1 <= work_days <= 14 or not 1 <= off_days <= 14:
+        await message.answer(
+            text="😔 Рабочие и выходные дни должны быть от 1 до 14. Отправь график ещё раз:",
+            reply_markup=back_to_schedule_templates_kb(barber_id)
+        )
+        return
+
+    await state.update_data(
+        work_days=work_days,
+        off_days=off_days,
+        selected_template=f"{work_days}/{off_days}"
+    )
+    await state.set_state(AdminScheduleState.choosing_start_date)
+
+    await message.answer(
+        text="📅 <b>Выбор даты начала графика</b>",
+        reply_markup=get_schedule_dates_kb()
+    )
+
+@admin_router.callback_query(AdminScheduleState.choosing_template, F.data.startswith("choose_schedule:"))
+async def process_making_schedule(callback: CallbackQuery, state: FSMContext):
+    selected_template = callback.data.split(":")[1]
+    work_days = int(selected_template.split("/")[0])
+    off_days = int(selected_template.split("/")[1])
+
+    await state.update_data(work_days=work_days, off_days=off_days, selected_template=selected_template)
+    await state.set_state(AdminScheduleState.choosing_start_date)
+
+    await callback.message.edit_text(
+        text="📅 <b>Выбор даты начала графика</b>",
+        reply_markup=get_schedule_dates_kb()
+    )
+    await callback.answer()
+
+@admin_router.callback_query(AdminScheduleState.choosing_start_date, F.data.startswith("schedule_page:"))
+async def paginate_start_dates(callback: CallbackQuery):
+    page = int(callback.data.split(":")[1])
+    await callback.message.edit_reply_markup(reply_markup=get_schedule_dates_kb(page))
+    await callback.answer()
+
+
+@admin_router.callback_query(AdminScheduleState.choosing_start_date, F.data == "back_to_templates")
+async def back_to_templates(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminScheduleState.choosing_template)
+    await callback.message.edit_text(
+        text="ℹ️ <b>Выбор графика:</b>\n\n"
+             "В этом меню ты можешь выбрать график для барбера из "
+             "предложенных вариантов или сделать свой.\n\n"
+             "👇 <b>Выбери подходящий вариант:</b>",
+        reply_markup=choose_schedule_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(StateFilter(AdminScheduleState.choosing_start_date, AdminScheduleState.choosing_hours), F.data.startswith("schedule_date:"))
+async def choosing_work_time(callback: CallbackQuery, state: FSMContext):
+    start_date = callback.data.split(":")[1]
+    user_data = await state.get_data()
+    selected_template = user_data["selected_template"]
+    await state.update_data(start_date=start_date)
+
+    await state.set_state(AdminScheduleState.choosing_hours)
+    await callback.message.edit_text(
+        text="⏰ <b>Выбор времени:</b>\n\n"
+             "Выбери рабочии часы для мастера, ты можешь выбрать часы "
+             "работы мастера как часы работы барбершопа или задать свое время.\n\n"
+             "👇 <b>Выбери подходящий вариант:</b>",
+        reply_markup=choose_work_time_kb(selected_template)
+    )
+    await callback.answer()
+
+@admin_router.callback_query(AdminScheduleState.choosing_hours, F.data=="make_new_work_time")
+async def make_new_work_time(callback: CallbackQuery, state: FSMContext):
+    user_data = await state.get_data()
+    start_date = user_data["start_date"]
+
+    await state.set_state(AdminScheduleState.choosing_start_time_and_end_time)
+    await callback.message.edit_text(
+        text="✏️ <b>Создание рабочих часов</b>\n\n"
+             "Введите рабочие часы сотрудника в формате: «10:00-22:00». "
+             "Ввод не должен содержать пробелы и лишние знаки.\n\n"
+             "👇 <b>Введите подходящий вариант:</b>",
+        reply_markup=back_to_choose_work_time_kb(start_date)
+    )
+    await callback.answer()
+
+@admin_router.message(AdminScheduleState.choosing_start_time_and_end_time, F.text)
+async def waiting_value_for_making_new_work_time(message: Message, state: FSMContext, session: AsyncSession):
+    work_time = message.text.strip()
+    user_data = await state.get_data()
+    start_date = user_data["start_date"]
+
+    parts = work_time.split("-")
+
+    if len(parts) != 2:
+        await message.answer(
+            text="😔 Неверный формат. Отправь рабочие часы в формате <b>10:00-22:00</b>:",
+            reply_markup=back_to_choose_work_time_kb(start_date)
+        )
+        return
+
+    try:
+        start_time_value = time.fromisoformat(parts[0].strip())
+        end_time_value = time.fromisoformat(parts[1].strip())
+    except ValueError:
+        await message.answer(
+            text="😔 Неверный формат. Отправь рабочие часы в формате <b>10:00-22:00</b>:",
+            reply_markup=back_to_choose_work_time_kb(start_date)
+        )
+        return
+
+    if start_time_value.minute != 0 or end_time_value.minute != 0 or start_time_value.second != 0 or end_time_value.second != 0:
+        await message.answer(
+            text="😔 Время должно быть в целых часах, например <b>11:00-20:00</b>. Отправь ещё раз:",
+            reply_markup=back_to_choose_work_time_kb(start_date)
+        )
+        return
+
+    if start_time_value >= end_time_value:
+        await message.answer(
+            text="😔 Время начала должно быть раньше времени окончания. Отправь ещё раз:",
+            reply_markup=back_to_choose_work_time_kb(start_date)
+        )
+        return
+
+    if start_time_value < DEFAULT_START_TIME or end_time_value > DEFAULT_END_TIME:
+        await message.answer(
+            text=f"😔 Рабочие часы должны быть в пределах работы барбершопа: "
+                 f"<b>{DEFAULT_START_TIME:%H:%M}-{DEFAULT_END_TIME:%H:%M}</b>. Отправь ещё раз:",
+            reply_markup=back_to_choose_work_time_kb(start_date)
+        )
+        return
+
+    start_time = start_time_value.strftime("%H:%M")
+    end_time = end_time_value.strftime("%H:%M")
+
+    await state.update_data(start_time=start_time, end_time=end_time)
+
+    work_days = user_data["work_days"]
+    off_days = user_data["off_days"]
+    barber_id = user_data["barber_id"]
+
+    barber_repo = BarberRepository(session)
+    barber_data = await barber_repo.get_barber_by_id(barber_id)
+
+    if barber_data is None:
+        await message.answer(
+            text="😔 <b>Такого барбера не существует или его удалили.</b>",
+            reply_markup=back_to_barbers_kb
+        )
+        await state.clear()
+        return
+
+    barber_name = escape(barber_data.name)
+    start_date_text = date.fromisoformat(start_date).strftime("%d.%m.%Y")
+
+    await state.set_state(AdminScheduleState.confirm)
+    await message.answer(
+        text="📝 <b>Подтверждение изменений</b>\n\n"
+             "Перед тем как привязать график, убедись, "
+             "что все данные введены корректно:\n\n"
+             f"👤 <b>Барбер:</b> {barber_name}\n"
+             f"📅 <b>График:</b> {work_days}/{off_days}\n"
+             f"🕐 <b>Рабочие часы:</b> {start_time}-{end_time}\n"
+             f"🗓 <b>Дата начала графика:</b> {start_date_text}\n\n"
+             f"👇 <b>Выбери подходящий вариант:</b>",
+        reply_markup=confirm_make_schedule_kb
+    )
+
+@admin_router.callback_query(AdminScheduleState.choosing_hours, F.data == "barbershop_work_time")
+async def barbershop_work_time(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    start_time = DEFAULT_START_TIME.strftime("%H:%M")
+    end_time = DEFAULT_END_TIME.strftime("%H:%M")
+
+    await state.update_data(start_time=start_time, end_time=end_time)
+
+    user_data = await state.get_data()
+    work_days = user_data["work_days"]
+    off_days = user_data["off_days"]
+    barber_id = user_data["barber_id"]
+    start_date = user_data["start_date"]
+
+    barber_repo = BarberRepository(session)
+    barber_data = await barber_repo.get_barber_by_id(barber_id)
+
+    if barber_data is None:
+        await callback.message.edit_text(
+            text="😔 <b>Такого барбера не существует или его удалили.</b>",
+            reply_markup=back_to_barbers_kb
+        )
+        await state.clear()
+        await callback.answer()
+        return
+
+    barber_name = escape(barber_data.name)
+
+    await state.set_state(AdminScheduleState.confirm)
+    await callback.message.edit_text(
+        text="📝 <b>Подтверждение изменений</b>\n\n"
+             "Перед тем как привязать график, убедись, "
+             "что все данные введены корректно:\n\n"
+             f"👤 <b>Барбер:</b> {barber_name}\n"
+             f"📅 <b>График:</b> {work_days}/{off_days}\n"
+             f"🕐 <b>Рабочие часы:</b> {start_time}-{end_time}\n"
+             f"🗓 <b>Дата начала графика:</b> {date.fromisoformat(start_date).strftime("%d.%m.%Y")}\n\n"
+             f"👇 <b>Выбери подходящий вариант:</b>",
+        reply_markup=confirm_make_schedule_kb
+    )
+    await callback.answer()
+
+@admin_router.callback_query(AdminScheduleState.confirm, F.data == "confirm_schedule")
+async def confirm_adding_schedule(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    user_data = await state.get_data()
+
+    barber_id = user_data["barber_id"]
+    work_days = user_data["work_days"]
+    off_days = user_data["off_days"]
+    start_date = date.fromisoformat(user_data["start_date"])
+    start_time = time.fromisoformat(user_data["start_time"])
+    end_time = time.fromisoformat(user_data["end_time"])
+    selected_template = user_data.get("selected_template")
+
+    if selected_template == "5/2":
+        start_date = start_date - timedelta(days=start_date.weekday())
+
+    barber_repo = BarberRepository(session)
+    await barber_repo.save_shift_pattern(barber_id, start_date, work_days, off_days, start_time, end_time)
+
+    text_lines = ["✅ График успешно сохранён!\n\n"]
+    text_lines.append(f"<b>График:</b> {work_days}/{off_days}\n")
+    text_lines.append(f"<b>Часы работы:</b> {start_time:%H:%M}-{end_time:%H:%M}\n")
+    text_lines.append(f"<b>Дата начала:</b> {start_date:%d.%m.%Y}\n\n")
+
+    kept_dates = await keep_booked_days_working(barber_repo, barber_id, start_date)
+    if kept_dates:
+        dates_str = ", ".join(kept_date.strftime("%d.%m") for kept_date in kept_dates)
+        text_lines.append(f"⚠️ Внимание, эти даты {dates_str} остались рабочими, потому что на них уже есть записи.\n\n")
+
+    if selected_template == "5/2":
+        text_lines.append("⚠️ Обрати внимание, что при графике 5/2 дата начала работы графика сдвигается на понедельник.")
+
+    await callback.message.edit_text(
+        text="".join(text_lines),
+        reply_markup=back_to_admin_menu_kb
+    )
+    await state.clear()
+    await callback.answer()
+
+@admin_router.callback_query(AdminScheduleState.confirm, F.data == "cancel_schedule")
+async def cancel_adding_schedule(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.edit_text(
+        text="<b>🛑 Добавление графика отмененно</b>",
+        reply_markup=back_to_admin_menu_kb
     )
     await callback.answer()
