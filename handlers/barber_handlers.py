@@ -1,4 +1,6 @@
 from aiogram import Router, F
+from aiogram.types import CallbackQuery
+
 from config import config
 
 from database.models import Appointment, Schedule, RequestStatus, BlockReason
@@ -11,7 +13,7 @@ from aiogram.exceptions import TelegramAPIError
 from sqlalchemy import delete, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from database.repository import BarberRepository
+from database.repository import BarberRepository, AppointmentRepository
 from database.models import AppointmentStatus
 from datetime import datetime
 from html import escape
@@ -238,6 +240,42 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
     await callback.message.edit_text(
         text="\n".join(text_lines),
         reply_markup=get_schedule_day_kb(appointments)
+    )
+    await callback.answer()
+
+@barber_router.callback_query(F.data.startswith("unblock_slot:"))
+async def delete_blocked_slot(callback: types.CallbackQuery, session: AsyncSession):
+    slot_id = int(callback.data.split(":")[1])
+    barber_repo = BarberRepository(session)
+    barber = await barber_repo.get_by_user_id(callback.from_user.id)
+    if not barber:
+        await callback.answer("Профиль мастера не найден.", show_alert=True)
+        return
+
+    appointment_repo = AppointmentRepository(session)
+    appointment_data = await appointment_repo.get_appointment_by_id(slot_id)
+    if not appointment_data:
+        await callback.answer("Блокировка уже снята", show_alert=True)
+        return
+
+    if appointment_data.barber_id != barber.id:
+        await callback.answer("Это не твой слот", show_alert=True)
+        return
+
+    if appointment_data.status != AppointmentStatus.BLOCKED:
+        await callback.answer("Это не блокировка", show_alert=True)
+        return
+
+    if appointment_data.appointment_date < now_local():
+        await callback.answer("Это время уже прошло", show_alert=True)
+        return
+
+    slot_text = appointment_data.appointment_date.strftime("%d.%m.%Y в %H:%M")
+    await appointment_repo.delete_appointment(appointment_data)
+    await callback.message.edit_text(
+        text=f"🔓 <b>Блокировка на {slot_text} снята.</b>\n\n"
+             f" Это время снова доступно для записи",
+        reply_markup=back_to_schedule_dates_kb
     )
     await callback.answer()
 
