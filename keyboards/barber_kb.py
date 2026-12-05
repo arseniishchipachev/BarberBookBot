@@ -1,5 +1,7 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+from database.models import AppointmentStatus
 from utils.clock import now_local, today_local
 from datetime import date, timedelta
 from services.slots import WORKING_HOURS
@@ -136,13 +138,24 @@ def get_schedule_day_kb(appointments: list) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
 
     for app in appointments:
+        if app.appointment_date < now_local():
+            continue
         time_str = app.appointment_date.strftime("%H:%M")
-        builder.row(
-            InlineKeyboardButton(
-                text=f"❌ Отменить {time_str} - {app.user.full_name or "Клиент"}",
-                callback_data=f"barber_cancel:{app.id}"
+
+        if app.status == AppointmentStatus.BLOCKED:
+            builder.row(
+                InlineKeyboardButton(
+                    text=f"🔓 Снять блокировку {time_str}",
+                    callback_data=f"unblock_slot:{app.id}"
+                )
             )
-        )
+        else:
+            builder.row(
+                InlineKeyboardButton(
+                    text=f"❌ Отменить {time_str} - {app.user.full_name or 'Клиент'}",
+                    callback_data=f"barber_cancel:{app.id}"
+                )
+            )
 
     builder.row(
         InlineKeyboardButton(

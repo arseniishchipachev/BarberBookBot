@@ -12,6 +12,7 @@ from sqlalchemy import delete, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from database.repository import BarberRepository
+from database.models import AppointmentStatus
 from datetime import datetime
 from html import escape
 from services.schedule import get_work_day
@@ -193,7 +194,8 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
         )
         .where(
             Appointment.barber_id==barber.id,
-            func.date(Appointment.appointment_date) == selected_date
+            func.date(Appointment.appointment_date) == selected_date,
+            Appointment.status.in_([AppointmentStatus.CONFIRMED, AppointmentStatus.BLOCKED])
         )
         .order_by(Appointment.appointment_date)
     )
@@ -206,19 +208,31 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
         f"⏰ Смена: <b>{work_hours}</b>\n"
     ]
 
+    clients_apps = [app for app in appointments if app.status == AppointmentStatus.CONFIRMED]
+    blocked_apps = [app for app in appointments if app.status == AppointmentStatus.BLOCKED]
+
     if not appointments:
         text_lines.append("<i>Записей клиентов на этот день пока нет.</i>")
     else:
-        text_lines.append(f"Всего клиентов: <b>{len(appointments)}</b>\n")
+        text_lines.append(f"Всего клиентов: <b>{len(clients_apps)}</b>\n")
+        if blocked_apps:
+            text_lines.append(f"🔒 Заблокировано: <b>{len(blocked_apps)}</b>\n")
         for app in appointments:
             time_str = app.appointment_date.strftime("%H:%M")
-            service_title = app.service.service_name if app.service else "Услуга не указана"
-            client_name = app.user.full_name if app.user else "Клиент"
+            if app.status == AppointmentStatus.BLOCKED:
+                reason_text = REASON_MAP.get(app.block_reason.value,"Без причины") if app.block_reason else "Без причины"
+                text_lines.append(
+                    f"🔒 <b>{time_str}</b> — заблокировано\n"
+                    f"   📝 {reason_text}\n"
+                )
+            else:
+                service_title = app.service.service_name if app.service else "Услуга не указана"
+                client_name = app.user.full_name if app.user else "Клиент"
 
-            text_lines.append(
-                f"▫️ <b>{time_str}</b> — {service_title}\n"
-                f"   👤 {client_name}\n"
-            )
+                text_lines.append(
+                    f"▫️ <b>{time_str}</b> — {service_title}\n"
+                    f"   👤 {client_name}\n"
+                )
 
     await state.clear()
     await callback.message.edit_text(

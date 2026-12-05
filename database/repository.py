@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from database.models import Barber, Service, ServiceCategory, Appointment, User, Schedule, WeekendRequest, \
     RequestStatus, AppointmentStatus, BlockReason, UserRole, ShiftPattern
+from utils.clock import now_local
 from .dto import BarberDTO, BookingDTO, ServiceDTO, UserDTO, WeekendRequestDTO, ShiftPatternDTO
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -381,8 +382,8 @@ class BarberRepository:
             select(Appointment, Barber, Service)
             .join(Barber, Appointment.barber_id == Barber.id)
             .join(Service, Appointment.service_id == Service.id)
-            .where(Appointment.user_id == user_id)
-            .order_by(Appointment.appointment_date.desc())
+            .where(Appointment.user_id == user_id, Appointment.appointment_date >= now_local(), Appointment.status == AppointmentStatus.CONFIRMED)
+            .order_by(Appointment.appointment_date)
         )
         result = await self.session.execute(stmt)
         return result.all()
@@ -405,7 +406,8 @@ class BarberRepository:
         """Удаляет запись пользователя по ID."""
         stmt = select(Appointment).where(
             Appointment.id == booking_id,
-            Appointment.user_id == user_id
+            Appointment.user_id == user_id,
+            Appointment.appointment_date >= now_local()
         )
         result = await self.session.execute(stmt)
         booking = result.scalar_one_or_none()
