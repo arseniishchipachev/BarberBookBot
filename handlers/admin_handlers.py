@@ -9,7 +9,7 @@ from handlers.states import AdminChangeServiceState, AdminNewServiceState, Admin
 from keyboards.common import MAIN_MENU_TEXT
 from keyboards.client_kb import get_main_menu_kb
 from utils.clock import today_local
-from services.schedule import DEFAULT_START_TIME, DEFAULT_END_TIME, keep_booked_days_working
+from services.schedule import DEFAULT_START_TIME, DEFAULT_END_TIME, keep_booked_days_working, get_status_change
 from database.models import RequestStatus
 from database.repository import BarberRepository, AppointmentRepository, AppointmentStatus, ServiceRepository
 from filters.role import AdminFilter
@@ -790,6 +790,25 @@ async def choosing_field_for_barber(callback: CallbackQuery, state: FSMContext, 
     barber_description = escape(barber_data.description) or "—"
     barber_number = escape(barber_data.number)
 
+    today = today_local()
+    pattern = await barber_repo.get_active_pattern(barber_id, today)
+    if pattern:
+        pattern_text = (
+            f"График: {pattern.work_days}/{pattern.off_days}\n"
+            f"• Часы: {pattern.start_time.strftime('%H:%M')} - {pattern.end_time.strftime('%H:%M')}\n"
+        )
+
+    else:
+        pattern_text = (
+            f"График и рабочие часы не заданы\n"
+        )
+
+    is_working_today, change_date = await get_status_change(barber_repo, barber_id, today)
+    work_status_text = ("🟢 Сегодня работает" if is_working_today else "🏖 Сегодня выходной")
+    if change_date:
+        change_text = ("завтра" if change_date == today + timedelta(days=1) else f"с {change_date:%d.%m}")
+        work_status_text += (f", выходной {change_text}" if is_working_today else f", выходит {change_text}")
+
     await state.update_data(barber_id=barber_id)
     await state.set_state(AdminChangeBarberState.choosing_field)
 
@@ -802,9 +821,11 @@ async def choosing_field_for_barber(callback: CallbackQuery, state: FSMContext, 
              f"<b>• Имя:</b> {barber_name}\n"
              f"<b>• Описание:</b> {barber_description}\n"
              f"<b>• Телефон:</b> {barber_number}\n"
-             f"<b>• Доступность для записи:</b> {barber_available}\n\n"
+             f"<b>• Доступность для записи:</b> {barber_available}\n"
+             f"<b>• {pattern_text}</b>"
+             f"<b>• {work_status_text}</b>\n\n"
              f"👇 <b>Выбери критерий, который необходимо изменить:</b>",
-        reply_markup=get_field_for_barber_kb()
+        reply_markup=get_field_for_barber_kb(barber_id)
     )
     await callback.answer()
 
@@ -1259,7 +1280,13 @@ async def choose_barber_for_schedule(callback: CallbackQuery, state: FSMContext,
     )
     await callback.answer()
 
-@admin_router.callback_query(StateFilter(AdminScheduleState.choosing_barber, AdminScheduleState.waiting_for_work_days_and_days_off), F.data.startswith("make_schedule_for:"))
+@admin_router.callback_query(
+    StateFilter(
+        AdminScheduleState.choosing_barber,
+        AdminScheduleState.waiting_for_work_days_and_days_off,
+        AdminChangeBarberState.choosing_field
+    )
+    , F.data.startswith("make_schedule_for:"))
 async def process_barber_for_schedule(callback: CallbackQuery, state: FSMContext):
     barber_id = int(callback.data.split(":")[1])
     await state.update_data(barber_id=barber_id)

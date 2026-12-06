@@ -65,6 +65,16 @@ async def get_working_dates(barber_repo: BarberRepository, barber_id: int, week_
 
     return working_dates
 
+async def get_status_change(barber_repo: BarberRepository, barber_id: int, from_date: date, max_days: int = 30) -> tuple[bool, date | None]:
+    today_working = await get_work_day(barber_repo, barber_id, from_date)
+
+    for i in range(1, max_days + 1):
+        next_date = from_date + timedelta(days=i)
+        next_working = await get_work_day(barber_repo, barber_id, next_date)
+        if next_working.is_working != today_working.is_working:
+            return today_working.is_working, next_date
+    return today_working.is_working, None
+
 async def keep_booked_days_working(barber_repo: BarberRepository, barber_id: int, from_date: date) -> list[date]:
     booked_dates = await barber_repo.get_booked_dates_from(barber_id, from_date)
     kept_dates = []

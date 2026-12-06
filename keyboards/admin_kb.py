@@ -260,7 +260,7 @@ back_to_barbers_or_admin_menu_kb = InlineKeyboardMarkup(
     ]
 )
 
-def get_field_for_barber_kb() -> InlineKeyboardMarkup:
+def get_field_for_barber_kb(barber_id: int) -> InlineKeyboardMarkup:
     buttons = [
         [
             InlineKeyboardButton(text="🗒 Имя", callback_data="admin_change_barber:name"),
@@ -271,7 +271,10 @@ def get_field_for_barber_kb() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🔒 Доступность", callback_data="admin_change_barber:is_available"),
         ],
         [
-            InlineKeyboardButton(text="⬅️ Назад", callback_data=f"change_barber")
+            InlineKeyboardButton(text="🛠 Изменить график", callback_data=f"make_schedule_for:{barber_id}")
+        ],
+        [
+            InlineKeyboardButton(text="⬅️ Назад", callback_data="change_barber")
         ]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
