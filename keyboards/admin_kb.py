@@ -2,14 +2,15 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.dto import BarberDTO
 from keyboards.client_kb import RU_WEEKDAYS
-from utils.clock import today_local
+from utils.clock import now_local
 from datetime import timedelta
 from utils.clock import today_local
+from database.models import AppointmentStatus
 
 admin_menu_kb = InlineKeyboardMarkup(
     inline_keyboard=[
         [
-            InlineKeyboardButton(text="📋 Записи на сегодня", callback_data="admin_slots_today"),
+            InlineKeyboardButton(text="🗓 Календарь записей", callback_data="admin_slots_today"),
             InlineKeyboardButton(text="⚙️ Услуги", callback_data="services"),
         ],
         [
@@ -32,23 +33,29 @@ def admin_weekend_request_kb(weekend_request_id: int) -> InlineKeyboardMarkup:
         ]
     )
 
-def slots_today_kb(booked_slots: list) -> InlineKeyboardMarkup:
+def slots_today_kb(appointments: list) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
 
-    for app in booked_slots:
+    for app in appointments:
+        if app.appointment_date < now_local():
+            continue
+
         time_str = app.appointment_date.strftime("%H:%M")
+
+        if app.status == AppointmentStatus.BLOCKED:
+            text = f"🔓 Снять {time_str} - {app.barber.full_name}"
+        else:
+            text = f"❌ {time_str} - {app.barber.full_name}"
+
         builder.row(
             InlineKeyboardButton(
-                text=f"❌ {time_str} - {app.barber.full_name}",
+                text=text,
                 callback_data=f"admin_cancel:{app.id}"
             )
         )
-    builder.row(
-        InlineKeyboardButton(
-            text="⬅️ Назад",
-            callback_data="admin_menu"
-        )
-    )
+
+    builder.row(InlineKeyboardButton(text="⬅️ К календарю", callback_data="admin_slots_today"))
+    builder.row(InlineKeyboardButton(text="⚙️ Меню администратора", callback_data="admin_menu"))
     return builder.as_markup()
 
 
@@ -446,7 +453,7 @@ choose_schedule_kb = InlineKeyboardMarkup(
     ]
 )
 
-def get_schedule_dates_kb(week_offset: int = 0) -> InlineKeyboardMarkup:
+def get_schedule_dates_kb(week_offset: int = 0, date_prefix="schedule_date", page_prefix="schedule_page", back_callback="back_to_templates") -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     today = today_local()
     start_day = today + timedelta(days=week_offset * 7)
@@ -467,7 +474,7 @@ def get_schedule_dates_kb(week_offset: int = 0) -> InlineKeyboardMarkup:
         builder.row(
             InlineKeyboardButton(
                 text=f"📅 {label}",
-                callback_data=f"schedule_date:{day_str}",
+                callback_data=f"{date_prefix}:{day_str}",
             )
         )
 
@@ -476,21 +483,22 @@ def get_schedule_dates_kb(week_offset: int = 0) -> InlineKeyboardMarkup:
         nav_buttons.append(
             InlineKeyboardButton(
                 text="⬅️ Раньше",
-                callback_data=f"schedule_page:{week_offset - 1}",
+                callback_data=f"{page_prefix}:{week_offset - 1}",
             )
         )
     if week_offset < 4:
         nav_buttons.append(
             InlineKeyboardButton(
                 text="Позже ➡️",
-                callback_data=f"schedule_page:{week_offset + 1}",
+                callback_data=f"{page_prefix}:{week_offset + 1}",
             )
         )
     if nav_buttons:
         builder.row(*nav_buttons)
 
-    builder.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_templates"))
-    builder.row(InlineKeyboardButton(text="⬅️ Панель администратора", callback_data="admin_menu"))
+    builder.row(InlineKeyboardButton(text="⬅️ Назад", callback_data=back_callback))
+    if back_callback != "admin_menu":
+        builder.row(InlineKeyboardButton(text="⬅️ Панель администратора", callback_data="admin_menu"))
     return builder.as_markup()
 
 def choose_work_time_kb(selected_template: str) -> InlineKeyboardMarkup:

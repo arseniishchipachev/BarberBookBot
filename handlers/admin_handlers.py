@@ -8,7 +8,7 @@ from aiogram.types import CallbackQuery, Message
 from handlers.states import AdminChangeServiceState, AdminNewServiceState, AdminChangeBarberState, AdminNewBarberState, AdminScheduleState
 from keyboards.common import MAIN_MENU_TEXT
 from keyboards.client_kb import get_main_menu_kb
-from utils.clock import today_local
+from utils.clock import today_local, now_local
 from services.schedule import DEFAULT_START_TIME, DEFAULT_END_TIME, keep_booked_days_working, get_status_change
 from database.models import RequestStatus
 from database.repository import BarberRepository, AppointmentRepository, AppointmentStatus, ServiceRepository
@@ -120,41 +120,61 @@ REASON_MAP = {
     'tech': '🛠 Технический блок'
 }
 
-
-
-
 @admin_router.callback_query(F.data == "admin_slots_today")
-async def check_slots_today(callback: CallbackQuery, session: AsyncSession):
-    appointment_repo = AppointmentRepository(session)
-    slots_today = await appointment_repo.get_appointments_by_date(today_local())
+async def check_month_slots(callback: CallbackQuery, session: AsyncSession):
+    await callback.message.edit_text(
+        text="📅 <b>Расписание</b>\n\n"
+             "В этом меню ты можешь выбрать необходимый тебе день"
+             " и посмотреть все актуальные записи.\n\n"
+             "👇 <b>Выбери интересующий тебя день:</b>",
+        reply_markup=get_schedule_dates_kb(0, "admin_day", "admin_day_page", "admin_menu")
+    )
+    await callback.answer()
 
-    if not slots_today:
+@admin_router.callback_query(F.data.startswith("admin_day_page:"))
+async def paginate_month_slots(callback: CallbackQuery):
+    page = int(callback.data.split(":")[1])
+    await callback.message.edit_reply_markup(
+        reply_markup=get_schedule_dates_kb(page, "admin_day", "admin_day_page", "admin_menu")
+    )
+    await callback.answer()
+
+@admin_router.callback_query(F.data.startswith("admin_day:"))
+async def show_day_slots(callback: CallbackQuery, session: AsyncSession):
+    date_str = callback.data.split(":")[1]
+    target_date = date.fromisoformat(date_str)
+
+    text_lines = [f"📅 <b>Расписание на {target_date:%d.%m.%Y}</b>\n\n"]
+    appointment_repo = AppointmentRepository(session)
+    appointments = await appointment_repo.get_appointments_by_date(target_date)
+    if not appointments:
+        text_lines.append("<i>Записей на этот день нет.</i>")
         await callback.message.edit_text(
-            text="😔 На сегодня нет записей",
+            text="".join(text_lines),
             reply_markup=back_to_admin_menu_kb
         )
         await callback.answer()
         return
 
-    text_lines = ["📅 <b>Все активные записи на сегодня:</b>\n\n"]
-    for slot in slots_today:
-        time_str = slot.appointment_date.strftime("%H:%M")
-        barber_name = escape(slot.barber.full_name)
-
-        if slot.status == AppointmentStatus.BLOCKED:
-            reason = REASON_MAP.get(slot.block_reason, "причина не указана")
-            text_lines.append(f"⛔ <b>{time_str}</b> — {barber_name}: заблокировано ({reason})\n")
-        else:
-            service_name = slot.service.service_name if slot.service else "Услуга не указана"
-            client_name = escape(slot.user.full_name) if slot.user else "Клиент"
+    for app in appointments:
+        time_app = app.appointment_date.strftime("%H:%M")
+        barber = escape(app.barber.full_name)
+        if app.status == AppointmentStatus.BLOCKED:
+            reason_block = app.block_reason
+            text_reason = REASON_MAP.get(reason_block, "Без причины")
             text_lines.append(
-                f"▫️ <b>{time_str}</b> — {service_name} ({barber_name})\n"
-                f"     👤 {client_name}\n"
+                f"{time_app}🔒 - заблокирован, мастер:{barber}\n"
+                f"Причина:{text_reason}\n"
+            )
+        else:
+            client = escape(app.user.full_name) if app.user else "Клиент без имени"
+            text_lines.append(
+                f"{time_app} - мастер:👤{barber}, клиент:{client}\n"
             )
 
     await callback.message.edit_text(
         text="".join(text_lines),
-        reply_markup=slots_today_kb(slots_today)
+        reply_markup=slots_today_kb(appointments)
     )
     await callback.answer()
 
@@ -167,6 +187,14 @@ async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
     if appointment is None:
         await callback.message.edit_text(
             text="😔 Такой записи уже нет в базе.",
+            reply_markup=back_to_admin_menu_kb
+        )
+        await callback.answer()
+        return
+
+    if appointment.appointment_date < now_local():
+        await callback.message.edit_text(
+            text="😔 Это время уже прошло",
             reply_markup=back_to_admin_menu_kb
         )
         await callback.answer()
@@ -1361,7 +1389,7 @@ async def waiting_value_for_making_schedule(message: Message, state: FSMContext)
         reply_markup=get_schedule_dates_kb()
     )
 
-@admin_router.callback_query(AdminScheduleState.choosing_template, F.data.startswith("choose_schedule:"))
+@admin_router.callback_query(StateFilter(AdminScheduleState.choosing_template, AdminScheduleState.choosing_hours), F.data.startswith("choose_schedule:"))
 async def process_making_schedule(callback: CallbackQuery, state: FSMContext):
     selected_template = callback.data.split(":")[1]
     work_days = int(selected_template.split("/")[0])
@@ -1395,7 +1423,7 @@ async def back_to_templates(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-@admin_router.callback_query(StateFilter(AdminScheduleState.choosing_start_date, AdminScheduleState.choosing_hours), F.data.startswith("schedule_date:"))
+@admin_router.callback_query(StateFilter(AdminScheduleState.choosing_start_date, AdminScheduleState.choosing_hours, AdminScheduleState.choosing_start_time_and_end_time), F.data.startswith("schedule_date:"))
 async def choosing_work_time(callback: CallbackQuery, state: FSMContext):
     start_date = callback.data.split(":")[1]
     user_data = await state.get_data()
