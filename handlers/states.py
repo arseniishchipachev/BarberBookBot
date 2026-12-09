@@ -6,6 +6,7 @@ class BookingState(StatesGroup):
     choosing_barber = State()
     choosing_date = State()
     choosing_time = State()
+    waiting_for_phone = State()
     confirm_booking = State()
 
 class AdminNewServiceState(StatesGroup):

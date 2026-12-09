@@ -139,7 +139,7 @@ async def process_cancel_reason(callback: types.CallbackQuery, session: AsyncSes
             pass
 
     await callback.message.edit_text(
-        f"❌ <b>Запись #{booking_id} отменена.</b>\nПричина: {reason_text}\nКлиент и админ оповещены.",
+        f"❌ <b>Запись отменена.</b>\nПричина: {reason_text}\nКлиент и админ оповещены.",
         reply_markup=back_to_main_menu_kb
     )
     await callback.answer("Запись отменена")

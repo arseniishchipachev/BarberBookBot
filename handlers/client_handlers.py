@@ -30,7 +30,8 @@ from keyboards.client_kb import (
     get_barber_profile_kb,
     get_user_bookings_kb,
     get_dates_kb,
-    get_time_slots_kb
+    get_time_slots_kb,
+    phone_request_kb
 )
 
 user_private_router = Router()
@@ -377,15 +378,7 @@ async def back_to_dates(callback: types.CallbackQuery, state: FSMContext, sessio
     )
     await callback.answer()
 
-
-@user_private_router.callback_query(BookingState.choosing_time, F.data.startswith('select_time:'))
-async def process_time_selected(callback: types.CallbackQuery, state: FSMContext, session: AsyncSession):
-    time_str = callback.data.split(":", 1)[1]
-    data = await state.get_data()
-
-    full_datetime_str = f"{data['selected_date']} {time_str}"
-    await state.update_data(booking_datetime=full_datetime_str)
-
+async def build_booking_summary(session: AsyncSession, data: dict) -> str:
     service_repo = ServiceRepository(session)
     service = await service_repo.get_service_by_id(data["service_id"])
     barber_repo = BarberRepository(session)
@@ -399,14 +392,81 @@ async def process_time_selected(callback: types.CallbackQuery, state: FSMContext
         f"✂️ <b>Услуга:</b> {service.service_name} ({service.price} ₽)\n"
         f"💈 <b>Мастер:</b> {barber.name}\n"
         f"📅 <b>Дата:</b> {formatted_date}\n"
-        f"🕒 <b>Время:</b> {time_str}\n\n"
+        f"🕒 <b>Время:</b> {data['time_str']}\n\n"
         "Всё верно?"
     )
+    return summary_text
+
+@user_private_router.callback_query(BookingState.choosing_time, F.data.startswith('select_time:'))
+async def process_time_selected(callback: types.CallbackQuery, state: FSMContext, session: AsyncSession):
+    time_str = callback.data.split(":", 1)[1]
+    data = await state.get_data()
+
+    full_datetime_str = f"{data['selected_date']} {time_str}"
+    await state.update_data(booking_datetime=full_datetime_str, time_str=time_str)
+
+    data = await state.get_data()
+    summary_text = await build_booking_summary(session, data)
+
+    user_repo = UserRepository(session)
+    user_data = await user_repo.get_by_id(callback.from_user.id)
+    if not user_data or not user_data.phone:
+        await state.set_state(BookingState.waiting_for_phone)
+        await callback.message.delete()
+        await callback.message.answer(
+            text="📞 <b>Остался последний шаг — номер телефона</b>\n\n"
+                 "👇 Нажми на кнопку ниже, чтобы автоматически"
+                 " отправить номер телефона:",
+            reply_markup=phone_request_kb
+        )
+        await callback.answer()
+        return
 
     await state.set_state(BookingState.confirm_booking)
     await callback.message.edit_text(text=summary_text, reply_markup=get_final_booking_kb())
     await callback.answer()
 
+
+@user_private_router.message(BookingState.waiting_for_phone, F.contact)
+async def process_phone_contact(message: types.Message, state: FSMContext, session: AsyncSession):
+    phone = message.contact.phone_number
+    if message.contact.user_id != message.from_user.id:
+        await message.answer(
+            text="😔 Это не твой номер. Нажми кнопку ниже, чтобы отправить свой:",
+            reply_markup=phone_request_kb
+        )
+        return
+    data = await state.get_data()
+
+    user_repo = UserRepository(session)
+    await user_repo.update_phone(message.from_user.id, phone)
+
+    summary_text = await build_booking_summary(session, data)
+
+    await state.set_state(BookingState.confirm_booking)
+    await message.answer(text="✅ Номер сохранён!", reply_markup=main_reply_kb)
+    await message.answer(text=summary_text, reply_markup=get_final_booking_kb())
+
+@user_private_router.message(BookingState.waiting_for_phone, F.text)
+async def process_waiting_phone(message: types.Message, state: FSMContext, session: AsyncSession):
+    phone = message.text.strip()
+    if not phone.removeprefix("+").isdigit() or not 10 <= len(phone) <= 32:
+        await message.answer(
+            text="😔 Номер должен состоять только из цифр, в начале можно поставить +.\n\n"
+                 "Длина номера — от 10 до 32 символов\n\n"
+                 "👇 Отправь его ещё раз",
+            reply_markup=phone_request_kb
+        )
+        return
+
+    data = await state.get_data()
+    user_repo = UserRepository(session)
+    await user_repo.update_phone(message.from_user.id, phone)
+    summary_text = await build_booking_summary(session, data)
+
+    await state.set_state(BookingState.confirm_booking)
+    await message.answer(text="✅ Номер сохранён!", reply_markup=main_reply_kb)
+    await message.answer(text=summary_text, reply_markup=get_final_booking_kb())
 
 @user_private_router.callback_query(BookingState.confirm_booking, F.data == 'confirm_booking')
 async def confirm_booking(callback: types.CallbackQuery, state: FSMContext, session: AsyncSession):
@@ -454,15 +514,24 @@ async def confirm_booking(callback: types.CallbackQuery, state: FSMContext, sess
 
     barber = await barber_repo.get_barber_by_id(user_data["barber_id"])
 
-    client_name = callback.from_user.full_name
+    user_repo = UserRepository(session)
+    client = await user_repo.get_by_id(callback.from_user.id)
+
+    service_repo = ServiceRepository(session)
+    service = await service_repo.get_service_by_id(user_data["service_id"])
+    name_service = service.service_name
+
+    client_name = escape(callback.from_user.full_name)
+    client_phone = client.phone if client and client.phone else "не указан"
     client_username = f"@{callback.from_user.username}" if callback.from_user.username else "без username"
     date_str = booking_dt.strftime('%d.%m.%Y в %H:%M')
 
     barber_text = (
         f"🔔 <b>Новая запись!</b>\n\n"
         f"👤 Клиент: {client_name} ({client_username})\n"
+        f"📱 Номер клиента: {client_phone}\n"
         f"🕒 Время: {date_str}\n"
-        f"✂️ ID услуги: {user_data['service_id']}\n"
+        f"✂️ Услуга: {name_service}\n"
     )
 
     if barber and barber.user_id:

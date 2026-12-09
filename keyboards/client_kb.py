@@ -1,5 +1,5 @@
 from datetime import date, timedelta
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.dto import BarberDTO, ServiceDTO
 from utils.clock import now_local, today_local
@@ -176,3 +176,11 @@ def get_time_slots_kb(booked_slots: list[str]) -> InlineKeyboardMarkup:
     builder.adjust(3)
     builder.row(InlineKeyboardButton(text="⬅️ Выбрать другой день", callback_data="back_to_dates"))
     return builder.as_markup()
+
+phone_request_kb = ReplyKeyboardMarkup(
+    keyboard=[
+        [KeyboardButton(text="📱 Поделиться номером", request_contact=True)]
+    ],
+    resize_keyboard=True,
+    one_time_keyboard=True
+)
