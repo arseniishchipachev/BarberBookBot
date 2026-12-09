@@ -1,15 +1,10 @@
 import asyncio
 from sqlalchemy import select
-from database.database import engine, Base, async_session_maker
+from database.database import async_session_maker
 from database.models import Barber, ServiceCategory, Service, User, Appointment
 
 
 async def init_db():
-    async with engine.begin() as conn:
-        print("Создание таблиц в PostgreSQL...")
-        await conn.run_sync(Base.metadata.create_all)
-        print("Таблицы успешно созданы!")
-
     async with async_session_maker() as session:
         existing_categories = await session.scalars(select(ServiceCategory))
         if existing_categories.first():

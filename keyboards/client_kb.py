@@ -1,22 +1,28 @@
 from datetime import date, timedelta
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.dto import BarberDTO, ServiceDTO
+from utils.clock import now_local, today_local
+from services.slots import WORKING_HOURS
 
-WORKING_HOURS = [f"{hour:02d}:00" for hour in range(10, 22)]
+def get_main_menu_kb(is_admin: bool) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
 
-main_menu_kb = InlineKeyboardMarkup(
-    inline_keyboard=[
-        [
-            InlineKeyboardButton(text="✂️ Выбрать услугу", callback_data="show_services"),
-            InlineKeyboardButton(text="📅 Мои записи", callback_data="my_bookings"),
-        ],
-        [
-            InlineKeyboardButton(text="🧔 Наши барберы", callback_data="show_team"),
-            InlineKeyboardButton(text="📍 Контакты и инфо", callback_data="show_info"),
-        ]
-    ]
-)
+    builder.row(
+        InlineKeyboardButton(text="✂️ Выбрать услугу", callback_data="show_services"),
+        InlineKeyboardButton(text="📅 Мои записи", callback_data="my_bookings"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🧔 Наши барберы", callback_data="show_team"),
+        InlineKeyboardButton(text="📍 Контакты и инфо", callback_data="show_info"),
+    )
+
+    if is_admin:
+        builder.row(
+            InlineKeyboardButton(text="⚙️ Панель администратора", callback_data="admin_menu")
+        )
+
+    return builder.as_markup()
 
 check_book_kb = InlineKeyboardMarkup(
     inline_keyboard=[
@@ -33,6 +39,8 @@ services_kb = InlineKeyboardMarkup(
         ],
         [
             InlineKeyboardButton(text="🧴 Уход и Комплексы", callback_data="category_care_packages"),
+        ],
+        [
             InlineKeyboardButton(text="⬅️ Главное меню", callback_data="to_main_menu"),
         ]
     ]
@@ -104,35 +112,57 @@ def get_user_bookings_kb(bookings) -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def get_dates_kb(week_offset: int = 0) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    today = date.today()
-    start_day = today + timedelta(days=week_offset * 5)
+RU_WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
-    for i in range(5):
+
+def get_dates_kb(week_offset: int = 0, working_dates = None) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    today = today_local()
+    start_day = today + timedelta(days=week_offset * 7)
+
+    for i in range(7):
         day = start_day + timedelta(days=i)
+        if working_dates and day not in working_dates:
+            continue
         day_str = day.strftime("%Y-%m-%d")
         day_month = day.strftime("%d.%m")
+        weekday = RU_WEEKDAYS[day.weekday()]
 
         if day == today:
             label = f"Сегодня ({day_month})"
         elif day == today + timedelta(days=1):
             label = f"Завтра ({day_month})"
         else:
-            label = day.strftime("%d.%m (%a)")
+            label = f"{day_month} ({weekday})"
 
-        builder.row(InlineKeyboardButton(text=f"📅 {label}", callback_data=f"select_date:{day_str}"))
+        builder.row(
+            InlineKeyboardButton(
+                text=f"📅 {label}",
+                callback_data=f"select_date:{day_str}",
+            )
+        )
 
     nav_buttons = []
     if week_offset > 0:
-        nav_buttons.append(InlineKeyboardButton(text="⬅️ Раньше", callback_data=f"dates_page:{week_offset - 1}"))
+        nav_buttons.append(
+            InlineKeyboardButton(
+                text="⬅️ Раньше",
+                callback_data=f"dates_page:{week_offset - 1}",
+            )
+        )
     if week_offset < 3:
-        nav_buttons.append(InlineKeyboardButton(text="Позже ➡️", callback_data=f"dates_page:{week_offset + 1}"))
+        nav_buttons.append(
+            InlineKeyboardButton(
+                text="Позже ➡️",
+                callback_data=f"dates_page:{week_offset + 1}",
+            )
+        )
 
     if nav_buttons:
         builder.row(*nav_buttons)
 
-    builder.row(InlineKeyboardButton(text="⬅️ Назад к мастерам", callback_data="back_to_barbers"))
+    builder.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_barbers"))
+
     return builder.as_markup()
 
 
@@ -146,3 +176,11 @@ def get_time_slots_kb(booked_slots: list[str]) -> InlineKeyboardMarkup:
     builder.adjust(3)
     builder.row(InlineKeyboardButton(text="⬅️ Выбрать другой день", callback_data="back_to_dates"))
     return builder.as_markup()
+
+phone_request_kb = ReplyKeyboardMarkup(
+    keyboard=[
+        [KeyboardButton(text="📱 Поделиться номером", request_contact=True)]
+    ],
+    resize_keyboard=True,
+    one_time_keyboard=True
+)
