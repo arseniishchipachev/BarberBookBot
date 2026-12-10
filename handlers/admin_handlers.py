@@ -6,7 +6,7 @@ from aiogram import Router, F
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, Message
 from handlers.states import AdminChangeServiceState, AdminNewServiceState, AdminChangeBarberState, AdminNewBarberState, AdminScheduleState
-from keyboards.common import MAIN_MENU_TEXT
+from keyboards.common import MAIN_MENU_TEXT, REASON_MAP
 from keyboards.client_kb import get_main_menu_kb
 from utils.clock import today_local, now_local
 from services.schedule import DEFAULT_START_TIME, DEFAULT_END_TIME, keep_booked_days_working, get_status_change
@@ -113,12 +113,6 @@ async def cancel_barber_weekend(callback: types.CallbackQuery, session: AsyncSes
             logger.warning("Не удалось уведомить барбера %s: %s", barber.user_id, error)
 
     await callback.answer()
-
-REASON_MAP = {
-    'client': '‍🚶‍♂️ Клиент с улицы',
-    'break': '☕️ Перерыв / Обед',
-    'tech': '🛠 Технический блок'
-}
 
 @admin_router.callback_query(F.data == "admin_slots_today")
 async def check_month_slots(callback: CallbackQuery, session: AsyncSession):

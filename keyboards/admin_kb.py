@@ -1,7 +1,7 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.dto import BarberDTO
-from keyboards.client_kb import RU_WEEKDAYS
+from keyboards.common import RU_WEEKDAYS
 from utils.clock import now_local
 from datetime import timedelta
 from utils.clock import today_local

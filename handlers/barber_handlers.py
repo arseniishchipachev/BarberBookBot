@@ -10,7 +10,7 @@ from aiogram.filters import CommandStart, StateFilter
 from aiogram import types
 from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramAPIError
-from sqlalchemy import delete, select, func
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from database.repository import BarberRepository, AppointmentRepository
@@ -18,7 +18,7 @@ from database.models import AppointmentStatus
 from datetime import datetime
 from html import escape
 from services.schedule import get_work_day
-from keyboards.common import MAIN_MENU_TEXT, main_reply_kb
+from keyboards.common import MAIN_MENU_TEXT, main_reply_kb, REASON_MAP
 from handlers.states import BarberScheduledState, BarberWeekendState, BarberBlockedSlotsState
 from keyboards.barber_kb import main_menu_kb, get_cancel_reasons_kb, get_barber_dates_kb, back_to_schedule_dates_kb, \
     get_schedule_day_kb, get_reason_for_weekend_kb, back_to_dates_or_schedule_kb, confirm_weekend_kb, \
@@ -471,11 +471,7 @@ async def choosing_reason_for_blocked(callback: types.CallbackQuery, state: FSMC
     )
     await callback.answer()
 
-REASON_MAP = {
-    'client':'‍🚶‍♂️ Клиент с улицы',
-    'break':'☕️ Перерыв / Обед',
-    'tech':'🛠 Технический блок'
-}
+
 @barber_router.callback_query(BarberBlockedSlotsState.choosing_reason, F.data.startswith('reason_for_blocked:'))
 async def get_reason_for_blocked_slots(callback: types.CallbackQuery, state: FSMContext):
     reason = callback.data.split(":")[1]
