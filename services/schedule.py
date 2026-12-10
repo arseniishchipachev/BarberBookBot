@@ -1,7 +1,8 @@
-from datetime import date, time, timedelta
 from dataclasses import dataclass
-from utils.clock import today_local
+from datetime import date, time, timedelta
+
 from database.repository import BarberRepository
+from utils.clock import today_local
 
 DEFAULT_START_TIME = time(10, 0)
 DEFAULT_END_TIME = time(22, 0)

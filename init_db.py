@@ -1,7 +1,9 @@
 import asyncio
+
 from sqlalchemy import select
+
 from database.database import async_session_maker
-from database.models import Barber, ServiceCategory, Service, User, Appointment
+from database.models import Barber, ServiceCategory, Service
 
 
 async def init_db():

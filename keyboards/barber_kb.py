@@ -1,11 +1,12 @@
+from datetime import timedelta
+
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from database.models import AppointmentStatus
-from utils.clock import now_local, today_local
-from datetime import timedelta
 from keyboards.common import RU_WEEKDAYS
 from services.slots import WORKING_HOURS
+from utils.clock import now_local, today_local
 
 main_menu_button = InlineKeyboardButton(text="🏠 Главное меню", callback_data="main_menu")
 

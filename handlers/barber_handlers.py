@@ -1,30 +1,30 @@
+import logging
+from datetime import datetime
+from html import escape
+
 from aiogram import Router, F
-from aiogram.types import CallbackQuery
-
-from config import config
-
-from database.models import Appointment, Schedule, RequestStatus, BlockReason
-from services.slots import get_unavailable_slots, WORKING_HOURS, now_local
-from filters.role import BarberFilter
-from aiogram.filters import CommandStart, StateFilter
 from aiogram import types
-from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import CommandStart, StateFilter
+from aiogram.fsm.context import FSMContext
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from database.repository import BarberRepository, AppointmentRepository
+
+from config import config
+from database.models import Appointment, BlockReason
 from database.models import AppointmentStatus
-from datetime import datetime
-from html import escape
-from services.schedule import get_work_day
-from keyboards.common import MAIN_MENU_TEXT, main_reply_kb, REASON_MAP
+from database.repository import BarberRepository, AppointmentRepository
+from filters.role import BarberFilter
 from handlers.states import BarberScheduledState, BarberWeekendState, BarberBlockedSlotsState
+from keyboards.admin_kb import admin_weekend_request_kb
 from keyboards.barber_kb import main_menu_kb, get_cancel_reasons_kb, get_barber_dates_kb, back_to_schedule_dates_kb, \
     get_schedule_day_kb, get_reason_for_weekend_kb, back_to_dates_or_schedule_kb, confirm_weekend_kb, \
     back_to_main_menu_kb, get_time_slots_for_block_kb, get_reason_for_blocked_slots_kb, final_blocked_slot_kb
-from keyboards.admin_kb import admin_weekend_request_kb
-import logging
+from keyboards.common import MAIN_MENU_TEXT, main_reply_kb, REASON_MAP
+from services.schedule import get_work_day
+from services.slots import get_unavailable_slots, WORKING_HOURS
+from utils.clock import now_local
 
 logger = logging.getLogger(__name__)
 

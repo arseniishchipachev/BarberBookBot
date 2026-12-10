@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import datetime
 from html import escape
 
 from aiogram import types, Router, F
@@ -6,21 +6,14 @@ from aiogram.filters import CommandStart, StateFilter, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
-from utils.clock import now_local
-from utils.clock import today_local
-from database.models import UserRole
-from services.schedule import get_work_day, get_working_dates
+
 from database.dto import BookingDTO
+from database.models import UserRole
 from database.repository import BarberRepository, ServiceRepository, UserRepository
-from services.slots import get_unavailable_slots, WORKING_HOURS
 from handlers.states import BookingState
 from keyboards.admin_kb import back_to_admin_menu_kb
-from keyboards.barber_kb import main_menu_kb as barber_menu_kb
-from keyboards.common import MAIN_MENU_TEXT, main_reply_kb
-from keyboards.client_kb import get_main_menu_kb
-from keyboards.client_kb import services_kb as inline_services_kb
-from keyboards.client_kb import show_info_kb as inline_show_info_kb
 from keyboards.barber_kb import get_cancel_booking_by_barber_kb
+from keyboards.barber_kb import main_menu_kb as barber_menu_kb
 from keyboards.client_kb import (
     get_barber_kb,
     get_services_kb,
@@ -33,6 +26,13 @@ from keyboards.client_kb import (
     get_time_slots_kb,
     phone_request_kb
 )
+from keyboards.client_kb import get_main_menu_kb
+from keyboards.client_kb import services_kb as inline_services_kb
+from keyboards.client_kb import show_info_kb as inline_show_info_kb
+from keyboards.common import MAIN_MENU_TEXT, main_reply_kb
+from services.schedule import get_work_day, get_working_dates
+from services.slots import get_unavailable_slots, WORKING_HOURS
+from utils.clock import now_local
 
 user_private_router = Router()
 
@@ -147,7 +147,6 @@ async def cancel_user_booking(callback: types.CallbackQuery, session: AsyncSessi
 
     success = await barber_repo.delete_booking(booking_id, callback.from_user.id)
     if success:
-        await callback.answer("✅ Запись успешно отменена!", show_alert=True)
         await process_book_now(callback, session)
     else:
         await callback.answer("❌ Не удалось найти или отменить запись.", show_alert=True)

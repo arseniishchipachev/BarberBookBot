@@ -1,14 +1,15 @@
-from sqlalchemy import select, func, update
 from datetime import date, datetime, time
+
+from sqlalchemy import select, func, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from sqlalchemy.exc import IntegrityError
 
 from database.models import Barber, Service, ServiceCategory, Appointment, User, Schedule, WeekendRequest, \
     RequestStatus, AppointmentStatus, BlockReason, UserRole, ShiftPattern
 from utils.clock import now_local
 from .dto import BarberDTO, BookingDTO, ServiceDTO, UserDTO, WeekendRequestDTO, ShiftPatternDTO
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 BARBER_DTO_TO_COLUMN = {
     "name": "full_name",

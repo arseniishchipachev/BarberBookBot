@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import User, UserRole
 
+
 class RoleFilterMiddleware(BaseMiddleware):
     def __init__(self, admin_ids: list[int]) -> None:
         self.admin_ids = admin_ids

@@ -1,11 +1,12 @@
-from enum import StrEnum
-
-from sqlalchemy import BigInteger, Boolean, String, ForeignKey, DateTime, func, Enum, Date, Time, UniqueConstraint, Index,  text, Integer
-from sqlalchemy.orm import Mapped, relationship, mapped_column
 from datetime import datetime, date, time
-from database.database import Base
-
+from enum import StrEnum
 from typing import Optional
+
+from sqlalchemy import BigInteger, Boolean, String, ForeignKey, DateTime, func, Enum, Date, Time, UniqueConstraint, \
+    Index, text, Integer
+from sqlalchemy.orm import Mapped, relationship, mapped_column
+
+from database.database import Base
 
 
 class UserRole(StrEnum):

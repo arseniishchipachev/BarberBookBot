@@ -1,34 +1,38 @@
 import logging
 import secrets
-
-from html import escape
-from aiogram import Router, F
-from aiogram.exceptions import TelegramAPIError
-from aiogram.types import CallbackQuery, Message
-from handlers.states import AdminChangeServiceState, AdminNewServiceState, AdminChangeBarberState, AdminNewBarberState, AdminScheduleState
-from keyboards.common import MAIN_MENU_TEXT, REASON_MAP
-from keyboards.client_kb import get_main_menu_kb
-from utils.clock import today_local, now_local
-from services.schedule import DEFAULT_START_TIME, DEFAULT_END_TIME, keep_booked_days_working, get_status_change
-from database.models import RequestStatus
-from database.repository import BarberRepository, AppointmentRepository, AppointmentStatus, ServiceRepository
-from filters.role import AdminFilter
-from aiogram.filters import StateFilter
-from aiogram import types
 from datetime import date, time, timedelta
+from html import escape
+
+from aiogram import Router, F
+from aiogram import types
+from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
-from sqlalchemy.ext.asyncio import AsyncSession
+from aiogram.types import CallbackQuery, Message
 from aiogram.utils.deep_linking import create_start_link
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from database.models import RequestStatus, AppointmentStatus
+from database.repository import BarberRepository, AppointmentRepository, ServiceRepository
+from filters.role import AdminFilter
+from handlers.states import AdminChangeServiceState, AdminNewServiceState, AdminChangeBarberState, AdminNewBarberState, \
+    AdminScheduleState
 from keyboards.admin_kb import admin_menu_kb, slots_today_kb, \
     services_menu_kb, add_service_or_back_to_admin_menu_kb, get_service_kb, back_to_choose_service_kb, get_field_kb \
     , get_new_category_kb, back_to_field_for_service_kb, confirm_change_service_kb, \
-     back_to_admin_menu_kb, back_to_admin_menu_or_services_kb, \
+    back_to_admin_menu_kb, back_to_admin_menu_or_services_kb, \
     get_category_for_new_service_kb, back_to_category_services_kb, confirm_add_service_kb, barbers_menu_kb, \
     back_to_barbers_kb, get_all_barbers_kb \
     , back_to_barbers_or_admin_menu_kb, get_field_for_barber_kb, back_to_barbers_field_kb, get_available_barbers_kb, \
-    confirm_change_barber_kb, back_to_all_barbers_or_admin_menu_kb, back_to_make_new_barber_kb, confirm_adding_new_barber_kb, \
-    choose_request_kb, confirm_or_cancel_request_kb, back_to_request_kb, get_barbers_for_schedule, choose_schedule_kb, get_schedule_dates_kb, \
+    confirm_change_barber_kb, back_to_all_barbers_or_admin_menu_kb, back_to_make_new_barber_kb, \
+    confirm_adding_new_barber_kb, \
+    choose_request_kb, confirm_or_cancel_request_kb, back_to_request_kb, get_barbers_for_schedule, choose_schedule_kb, \
+    get_schedule_dates_kb, \
     choose_work_time_kb, confirm_make_schedule_kb, back_to_schedule_templates_kb, back_to_choose_work_time_kb
+from keyboards.client_kb import get_main_menu_kb
+from keyboards.common import MAIN_MENU_TEXT, REASON_MAP
+from services.schedule import DEFAULT_START_TIME, DEFAULT_END_TIME, keep_booked_days_working, get_status_change
+from utils.clock import today_local, now_local
 
 admin_router = Router(name="admin")
 admin_router.message.filter(AdminFilter())
@@ -115,7 +119,7 @@ async def cancel_barber_weekend(callback: types.CallbackQuery, session: AsyncSes
     await callback.answer()
 
 @admin_router.callback_query(F.data == "admin_slots_today")
-async def check_month_slots(callback: CallbackQuery, session: AsyncSession):
+async def check_month_slots(callback: CallbackQuery):
     await callback.message.edit_text(
         text="📅 <b>Расписание</b>\n\n"
              "В этом меню ты можешь выбрать необходимый тебе день"
@@ -1291,10 +1295,10 @@ async def choose_barber_for_schedule(callback: CallbackQuery, state: FSMContext,
         await callback.answer()
         return
 
-    text_lines = ["📆 <b>Выбери интересующего барбера, чтобы задать ему график</b>"]
+    text_lines = ["📆 <b>Выбери интересующего барбера, чтобы задать ему график</b>\n\n"]
     for barber in all_barbers:
         name = escape(barber.name)
-        text_lines.append(f"👤 <b>{name}</b>\n\n")
+        text_lines.append(f"👤 <b>{name}</b>\n")
 
     await callback.message.edit_text(
         text="".join(text_lines),
@@ -1558,6 +1562,7 @@ async def barbershop_work_time(callback: CallbackQuery, state: FSMContext, sessi
         return
 
     barber_name = escape(barber_data.name)
+    start_date_text = date.fromisoformat(start_date).strftime('%d.%m.%Y')
 
     await state.set_state(AdminScheduleState.confirm)
     await callback.message.edit_text(
@@ -1567,7 +1572,7 @@ async def barbershop_work_time(callback: CallbackQuery, state: FSMContext, sessi
              f"👤 <b>Барбер:</b> {barber_name}\n"
              f"📅 <b>График:</b> {work_days}/{off_days}\n"
              f"🕐 <b>Рабочие часы:</b> {start_time}-{end_time}\n"
-             f"🗓 <b>Дата начала графика:</b> {date.fromisoformat(start_date).strftime("%d.%m.%Y")}\n\n"
+             f"🗓 <b>Дата начала графика:</b> {start_date_text}\n\n"
              f"👇 <b>Выбери подходящий вариант:</b>",
         reply_markup=confirm_make_schedule_kb
     )
@@ -1615,7 +1620,7 @@ async def confirm_adding_schedule(callback: CallbackQuery, state: FSMContext, se
 async def cancel_adding_schedule(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
-        text="<b>🛑 Добавление графика отмененно</b>",
+        text="<b>🛑 Добавление графика отменено</b>",
         reply_markup=back_to_admin_menu_kb
     )
     await callback.answer()

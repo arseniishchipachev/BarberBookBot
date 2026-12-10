@@ -1,14 +1,15 @@
 import asyncio
 import logging
+
 from aiogram import Bot, Dispatcher
-from config import config
-from handlers.admin_handlers import admin_router
-from handlers.barber_handlers import barber_router
-from handlers.client_handlers import user_private_router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 
+from config import config
 from database.database import async_session_maker
+from handlers.admin_handlers import admin_router
+from handlers.barber_handlers import barber_router
+from handlers.client_handlers import user_private_router
 from middlewares.db import DbSessionMiddleware
 from middlewares.role import RoleFilterMiddleware
 

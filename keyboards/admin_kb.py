@@ -1,11 +1,13 @@
+from datetime import timedelta
+
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+
 from database.dto import BarberDTO
+from database.models import AppointmentStatus
 from keyboards.common import RU_WEEKDAYS
 from utils.clock import now_local
-from datetime import timedelta
 from utils.clock import today_local
-from database.models import AppointmentStatus
 
 admin_menu_kb = InlineKeyboardMarkup(
     inline_keyboard=[

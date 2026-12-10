@@ -1,7 +1,8 @@
 import os
 from dataclasses import dataclass, field
-from dotenv import load_dotenv
 from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
 
 load_dotenv()
 

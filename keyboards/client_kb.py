@@ -1,10 +1,13 @@
-from datetime import date, timedelta
+from datetime import timedelta
+
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+
 from database.dto import BarberDTO, ServiceDTO
-from utils.clock import today_local
-from services.slots import WORKING_HOURS
 from keyboards.common import RU_WEEKDAYS
+from services.slots import WORKING_HOURS
+from utils.clock import today_local
+
 
 def get_main_menu_kb(is_admin: bool) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()

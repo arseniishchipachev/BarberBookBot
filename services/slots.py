@@ -1,6 +1,7 @@
 from datetime import date, time
-from services.schedule import get_work_day
+
 from database.repository import BarberRepository
+from services.schedule import get_work_day
 from utils.clock import now_local, today_local
 
 WORKING_HOURS = [f"{hour:02d}:00" for hour in range(10, 22)]
