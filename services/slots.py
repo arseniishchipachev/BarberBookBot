@@ -1,10 +1,11 @@
 from datetime import date, time
+from config import SHOP_OPEN_TIME, SHOP_CLOSE_TIME
 
 from database.repository import BarberRepository
 from services.schedule import get_work_day
 from utils.clock import now_local, today_local
 
-WORKING_HOURS = [f"{hour:02d}:00" for hour in range(10, 22)]
+WORKING_HOURS = [f"{hour:02d}:00" for hour in range(SHOP_OPEN_TIME.hour, SHOP_CLOSE_TIME.hour)]
 
 async def get_unavailable_slots(barber_repo: BarberRepository, barber_id: int, target_date: date) -> list[str]:
     """Слоты, на которые нельзя записаться: уже занятые и (если дата — сегодня) уже прошедшие."""

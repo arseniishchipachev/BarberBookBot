@@ -1,5 +1,6 @@
 from datetime import datetime
 from html import escape
+from config import SHOP_OPEN_TIME, SHOP_CLOSE_TIME
 
 from aiogram import types, Router, F
 from aiogram.filters import CommandStart, StateFilter, CommandObject
@@ -557,7 +558,7 @@ async def show_info(callback: types.CallbackQuery):
         "💈 <b>О барбершопе BarberBook</b>\n\n"
         "Мы — пространство стиля, комфорта и классических традиций бритья.\n\n"
         "📍 <b>Наш адрес:</b> ул. Маяковская, д. 10 (3 минуты пешком)\n"
-        "⏰ <b>График работы:</b> Каждый день с 10:00 до 22:00\n"
+        f"⏰ <b>График работы:</b> Каждый день с {SHOP_OPEN_TIME:%H:%M} до {SHOP_CLOSE_TIME:%H:%M}\n"
         "📞 <b>Телефон:</b> +7 (999) 123-45-67\n\n"
         "☕ <b>Для наших гостей:</b> Зона отдыха, свежий кофе и напитки — абсолютно бесплатно!\n\n"
         "👇 <b>Связь с нами и соцсети:</b>"

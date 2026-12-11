@@ -3,9 +3,8 @@ from datetime import date, time, timedelta
 
 from database.repository import BarberRepository
 from utils.clock import today_local
+from config import SHOP_OPEN_TIME, SHOP_CLOSE_TIME
 
-DEFAULT_START_TIME = time(10, 0)
-DEFAULT_END_TIME = time(22, 0)
 
 @dataclass
 class WorkDay:
@@ -27,14 +26,14 @@ async def get_work_day(barber_repo: BarberRepository, barber_id: int, target_dat
         if not schedule.is_working_day:
             return WorkDay(
                 is_working=False,
-                start_time=DEFAULT_START_TIME,
-                end_time=DEFAULT_END_TIME,
+                start_time=SHOP_OPEN_TIME,
+                end_time=SHOP_CLOSE_TIME,
             )
 
         return WorkDay(
             is_working=True,
-            start_time=schedule.start_time or DEFAULT_START_TIME,
-            end_time=schedule.end_time or DEFAULT_END_TIME,
+            start_time=schedule.start_time or SHOP_OPEN_TIME,
+            end_time=schedule.end_time or SHOP_CLOSE_TIME,
         )
 
     pattern = await barber_repo.get_active_pattern(barber_id, target_date)
@@ -49,8 +48,8 @@ async def get_work_day(barber_repo: BarberRepository, barber_id: int, target_dat
 
     return WorkDay(
         is_working=True,
-        start_time=DEFAULT_START_TIME,
-        end_time=DEFAULT_END_TIME,
+        start_time=SHOP_OPEN_TIME,
+        end_time=SHOP_CLOSE_TIME,
     )
 
 async def get_working_dates(barber_repo: BarberRepository, barber_id: int, week_offset: int) -> list[date]:

@@ -1,5 +1,6 @@
 import logging
 import secrets
+from config import SHOP_OPEN_TIME, SHOP_CLOSE_TIME
 from datetime import date, time, timedelta
 from html import escape
 
@@ -31,7 +32,7 @@ from keyboards.admin_kb import admin_menu_kb, slots_today_kb, \
     choose_work_time_kb, confirm_make_schedule_kb, back_to_schedule_templates_kb, back_to_choose_work_time_kb
 from keyboards.client_kb import get_main_menu_kb
 from keyboards.common import MAIN_MENU_TEXT, REASON_MAP
-from services.schedule import DEFAULT_START_TIME, DEFAULT_END_TIME, keep_booked_days_working, get_status_change
+from services.schedule import keep_booked_days_working, get_status_change
 from utils.clock import today_local, now_local
 
 admin_router = Router(name="admin")
@@ -1492,10 +1493,10 @@ async def waiting_value_for_making_new_work_time(message: Message, state: FSMCon
         )
         return
 
-    if start_time_value < DEFAULT_START_TIME or end_time_value > DEFAULT_END_TIME:
+    if start_time_value < SHOP_OPEN_TIME or end_time_value > SHOP_CLOSE_TIME:
         await message.answer(
             text=f"😔 Рабочие часы должны быть в пределах работы барбершопа: "
-                 f"<b>{DEFAULT_START_TIME:%H:%M}-{DEFAULT_END_TIME:%H:%M}</b>. Отправь ещё раз:",
+                 f"<b>{SHOP_OPEN_TIME:%H:%M}-{SHOP_CLOSE_TIME:%H:%M}</b>. Отправь ещё раз:",
             reply_markup=back_to_choose_work_time_kb(start_date)
         )
         return
@@ -1538,8 +1539,8 @@ async def waiting_value_for_making_new_work_time(message: Message, state: FSMCon
 
 @admin_router.callback_query(AdminScheduleState.choosing_hours, F.data == "barbershop_work_time")
 async def barbershop_work_time(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
-    start_time = DEFAULT_START_TIME.strftime("%H:%M")
-    end_time = DEFAULT_END_TIME.strftime("%H:%M")
+    start_time = SHOP_OPEN_TIME.strftime("%H:%M")
+    end_time = SHOP_CLOSE_TIME.strftime("%H:%M")
 
     await state.update_data(start_time=start_time, end_time=end_time)
 

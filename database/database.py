@@ -9,7 +9,7 @@ class Base(DeclarativeBase):
 
 engine = create_async_engine(
     config.db.database_url,
-    echo=True
+    echo=False
 )
 
 async_session_maker = async_sessionmaker(
