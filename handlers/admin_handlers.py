@@ -168,7 +168,7 @@ async def show_day_slots(callback: CallbackQuery, session: AsyncSession):
         else:
             client = escape(app.user.full_name) if app.user else "Клиент без имени"
             text_lines.append(
-                f"{time_app} - мастер:👤{barber}, клиент:{client}\n"
+                f"{time_app} - мастер: 👤{barber}, клиент: {client}\n"
             )
 
     await callback.message.edit_text(
@@ -204,7 +204,7 @@ async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
     barber_tg_id = appointment.barber.user_id
     client_tg_id = appointment.user_id
     client_name = escape(appointment.user.full_name) if appointment.user else "Клиент"
-    service_name = appointment.service.service_name if appointment.service else "Услуга не указана"
+    service_name = escape(appointment.service.service_name) if appointment.service else "Услуга не указана"
     date_time_text = (
         f"📅 <b>Дата:</b> {slot_dt:%d.%m.%Y}\n"
         f"🕒 <b>Время:</b> {slot_dt:%H:%M}"

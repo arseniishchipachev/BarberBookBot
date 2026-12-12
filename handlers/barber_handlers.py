@@ -228,8 +228,8 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
                     f"   📝 {reason_text}\n"
                 )
             else:
-                service_title = app.service.service_name if app.service else "Услуга не указана"
-                client_name = app.user.full_name if app.user else "Клиент"
+                service_title = escape(app.service.service_name) if app.service else "Услуга не указана"
+                client_name = escape(app.user.full_name) if app.user else "Клиент"
 
                 text_lines.append(
                     f"▫️ <b>{time_str}</b> — {service_title}\n"
@@ -376,7 +376,7 @@ async def confirm_creation_weekend(callback: types.CallbackQuery, state: FSMCont
             await callback.bot.send_message(
                 chat_id=admin_id,
                 text=f"📅 <b>Новая заявка на выходной</b>\n\n"
-                     f"<b>Барбер:</b> {barber.name}\n"
+                     f"<b>Барбер:</b> {escape(barber.name)}\n"
                      f"<b>Дата: </b>{date_for_weekend:%d.%m.%Y}\n"
                      f"<b>Причина: </b>{reason}",
                 reply_markup=admin_weekend_request_kb(weekend_request_id=created_weekend.id)

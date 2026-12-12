@@ -128,8 +128,8 @@ async def process_book_now(callback: types.CallbackQuery, session: AsyncSession)
     for appointment, barber, service in bookings:
         formatted_date = appointment.appointment_date.strftime("%d.%m.%Y в %H:%M")
         text_lines.append(
-            f"▫️ <b>Услуга:</b> {service.service_name} ({service.price} ₽)\n"
-            f"💈 <b>Барбер:</b> {barber.full_name}\n"
+            f"▫️ <b>Услуга:</b> {escape(service.service_name)} ({service.price} ₽)\n"
+            f"💈 <b>Барбер:</b> {escape(barber.full_name)}\n"
             f"📅 <b>Время:</b> {formatted_date}\n"
         )
     text_lines.append("👇 <i>Нажмите на кнопку ниже, чтобы отменить запись:</i>")
@@ -214,11 +214,11 @@ async def select_barber(callback: types.CallbackQuery, state: FSMContext, sessio
         active_barbers = await barber_repo.get_active_barbers()
 
         barbers_text_list = "\n".join(
-            f"💈 <b>{b.name}</b> — <i>{b.description}</i>"
+            f"💈 <b>{escape(b.name)}</b> — <i>{escape(b.description)}</i>"
             for b in active_barbers
         )
         await callback.message.edit_text(
-            text=f"✂️ <b>Выбрана услуга:</b> {service.service_name} ({service.price} ₽)\n\n"
+            text=f"✂️ <b>Выбрана услуга:</b> {escape(service.service_name)} ({service.price} ₽)\n\n"
                  f"<b>Наши мастера:</b>\n{barbers_text_list}\n\n"
                  f"👇 <b>Выберите мастера для записи:</b>",
             reply_markup=get_barber_kb(active_barbers)
@@ -389,8 +389,8 @@ async def build_booking_summary(session: AsyncSession, data: dict) -> str:
 
     summary_text = (
         "📋 <b>Проверьте данные вашей записи:</b>\n\n"
-        f"✂️ <b>Услуга:</b> {service.service_name} ({service.price} ₽)\n"
-        f"💈 <b>Мастер:</b> {barber.name}\n"
+        f"✂️ <b>Услуга:</b> {escape(service.service_name)} ({service.price} ₽)\n"
+        f"💈 <b>Мастер:</b> {escape(barber.name)}\n"
         f"📅 <b>Дата:</b> {formatted_date}\n"
         f"🕒 <b>Время:</b> {data['time_str']}\n\n"
         "Всё верно?"
@@ -519,7 +519,7 @@ async def confirm_booking(callback: types.CallbackQuery, state: FSMContext, sess
 
     service_repo = ServiceRepository(session)
     service = await service_repo.get_service_by_id(user_data["service_id"])
-    name_service = service.service_name
+    name_service = escape(service.service_name)
 
     client_name = escape(callback.from_user.full_name)
     client_phone = client.phone if client and client.phone else "не указан"
@@ -531,7 +531,7 @@ async def confirm_booking(callback: types.CallbackQuery, state: FSMContext, sess
         f"👤 Клиент: {client_name} ({client_username})\n"
         f"📱 Номер клиента: {client_phone}\n"
         f"🕒 Время: {date_str}\n"
-        f"✂️ Услуга: {name_service}\n"
+        f"✂️ Услуга: {escape(name_service)}\n"
     )
 
     if barber and barber.user_id:
@@ -585,8 +585,8 @@ async def show_barber_profile(callback: types.CallbackQuery, session: AsyncSessi
     barber = await barber_repo.get_barber_by_id(barber_id)
 
     text = (
-        f"💈 <b>Мастер:</b> {barber.name}\n"
-        f"ℹ️ <b>О мастере:</b> <i>{barber.description}</i>"
+        f"💈 <b>Мастер:</b> {escape(barber.name)}\n"
+        f"ℹ️ <b>О мастере:</b> <i>{escape(barber.description)}</i>"
     )
     await callback.message.edit_text(text=text, reply_markup=get_barber_profile_kb(barber.id))
     await callback.answer()
