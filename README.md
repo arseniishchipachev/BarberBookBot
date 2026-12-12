@@ -65,11 +65,10 @@ source .venv/bin/activate     # Linux / macOS
 pip install -r requirements.txt
 ```
 
-3. Создайте файл `.env` в корне проекта:
+3. Создайте файл `.env`: скопируйте `.env.example` и заполните значения.
 ```
-BOT_TOKEN=токен_от_BotFather
-DB_URL=postgresql+asyncpg://postgres:password@localhost:5432/barberbook_db
-ADMINS_ID=ваш_telegram_id
+cp .env.example .env        # Linux / macOS / Git Bash
+copy .env.example .env      # Windows (cmd)
 ```
 Несколько администраторов можно указать через запятую.
 
