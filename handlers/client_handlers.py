@@ -1,5 +1,8 @@
 from datetime import datetime
 from html import escape
+
+from aiogram.exceptions import TelegramBadRequest
+
 from config import SHOP_OPEN_TIME, SHOP_CLOSE_TIME
 
 from aiogram import types, Router, F
@@ -412,7 +415,10 @@ async def process_time_selected(callback: types.CallbackQuery, state: FSMContext
     user_data = await user_repo.get_by_id(callback.from_user.id)
     if not user_data or not user_data.phone:
         await state.set_state(BookingState.waiting_for_phone)
-        await callback.message.delete()
+        try:
+            await callback.message.delete()
+        except TelegramBadRequest:
+            await callback.message.edit_reply_markup(reply_markup=None)
         await callback.message.answer(
             text="📞 <b>Остался последний шаг — номер телефона</b>\n\n"
                  "👇 Нажми на кнопку ниже, чтобы автоматически"
