@@ -7,12 +7,10 @@ from aiogram import types
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
-from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from config import config
-from database.models import Appointment, BlockReason
+from database.models import BlockReason
 from database.models import AppointmentStatus
 from database.repository import BarberRepository, AppointmentRepository
 from filters.role import BarberFilter
@@ -73,7 +71,8 @@ async def main_menu(callback: types.CallbackQuery, state: FSMContext):
 async def choose_cancel_reason(callback: types.CallbackQuery, session: AsyncSession):
     booking_id = int(callback.data.split(":")[1])
 
-    appointment: Appointment | None = await session.get(Appointment, booking_id)
+    appointment_repo = AppointmentRepository(session)
+    appointment = await appointment_repo.get_appointment_by_id(booking_id)
     if appointment is None:
         await callback.answer("Запись уже была удалена.", show_alert=True)
         return
@@ -96,7 +95,8 @@ async def process_cancel_reason(callback: types.CallbackQuery, session: AsyncSes
     booking_id = int(booking_id_str)
     reason_text = REASONS_MAP.get(reason_code, "Форс-мажор")
 
-    appointment: Appointment | None = await session.get(Appointment, booking_id)
+    appointment_repo = AppointmentRepository(session)
+    appointment = await appointment_repo.get_appointment_by_id(booking_id)
     if not appointment:
         await callback.answer("Запись уже была удалена.", show_alert=True)
         return
@@ -104,8 +104,7 @@ async def process_cancel_reason(callback: types.CallbackQuery, session: AsyncSes
     client_id = appointment.user_id
     booking_time = appointment.appointment_date.strftime("%d.%m.%Y в %H:%M")
 
-    await session.delete(appointment)
-    await session.flush()
+    await appointment_repo.delete_appointment(appointment)
 
     if client_id:
         try:
@@ -189,20 +188,8 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
         await callback.answer()
         return
 
-    stmt = (
-        select(Appointment).options(
-            selectinload(Appointment.service),
-            selectinload(Appointment.user)
-        )
-        .where(
-            Appointment.barber_id==barber.id,
-            func.date(Appointment.appointment_date) == selected_date,
-            Appointment.status.in_([AppointmentStatus.CONFIRMED, AppointmentStatus.BLOCKED])
-        )
-        .order_by(Appointment.appointment_date)
-    )
-    result = await session.scalars(stmt)
-    appointments: list[Appointment] = list(result.all())
+    appointment_repo = AppointmentRepository(session)
+    appointments = await appointment_repo.get_barber_appointments_by_date(barber.id, selected_date)
 
     work_hours = f"{work_day.start_time:%H:%M} - {work_day.end_time:%H:%M}"
     text_lines = [

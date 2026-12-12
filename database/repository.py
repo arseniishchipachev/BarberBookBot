@@ -610,6 +610,23 @@ class AppointmentRepository:
         result = await self.session.scalars(stmt)
         return list(result.all())
 
+    async def get_barber_appointments_by_date(self, barber_id: int, target_date: date) -> list[Appointment]:
+        stmt = (
+            select(Appointment)
+            .options(
+                selectinload(Appointment.service),
+                selectinload(Appointment.user),
+            )
+            .where(
+                Appointment.barber_id == barber_id,
+                func.date(Appointment.appointment_date) == target_date,
+                Appointment.status.in_([AppointmentStatus.CONFIRMED, AppointmentStatus.BLOCKED]),
+            )
+            .order_by(Appointment.appointment_date)
+        )
+        result = await self.session.scalars(stmt)
+        return list(result.all())
+
     async def get_appointment_by_id(self, appointment_id: int) -> Appointment | None:
         """Получить запись по ID вместе с барбером, клиентом и услугой."""
         stmt = (
