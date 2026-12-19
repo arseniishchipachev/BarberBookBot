@@ -41,6 +41,13 @@ async def main_menu_reply(message: types.Message, state: FSMContext):
         reply_markup=main_menu_kb
     )
 
+@barber_router.message(CommandStart(deep_link=True))
+async def barber_start_with_invite(message: types.Message):
+    await message.answer(
+        text="Ты уже подключён как барбер",
+        reply_markup=back_to_main_menu_kb
+    )
+
 @barber_router.message(CommandStart())
 async def barber_command_start(message: types.Message, state: FSMContext):
     await state.clear()
