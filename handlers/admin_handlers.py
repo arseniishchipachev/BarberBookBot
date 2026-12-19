@@ -780,11 +780,11 @@ async def show_barbers_menu(callback: CallbackQuery, state: FSMContext):
 @admin_router.callback_query(F.data == "change_barber")
 async def get_barbers_for_changing(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
     barber_repo = BarberRepository(session)
-    barbers = await barber_repo.get_all_barbers()
+    barbers = await barber_repo.get_staff_barbers()
     if not barbers:
         await callback.message.edit_text(
-            text="😔 <b>На данный момент в базе нет барберов, которых ты бы мог изменить.</b>\n\n"
-                 "Так как база пуста, ты можешь создать нового барбера или перейти в главное меню.\n\n"
+            text="😔 <b>В команде пока нет барберов.</b>\n\n"
+                 "Ты можешь добавить нового барбера или перейти в главное меню.\n\n"
                  "👇 Выбери интересующее тебя действие:",
             reply_markup=back_to_barbers_kb
         )
@@ -793,7 +793,7 @@ async def get_barbers_for_changing(callback: CallbackQuery, state: FSMContext, s
 
     await state.set_state(AdminChangeBarberState.choosing_barber)
 
-    text_lines = ["💈 <b>Все барберы, которые есть в базе:</b>\n\n"]
+    text_lines = ["💈 <b>Барберы в команде:</b>\n\n"]
     for barber in barbers:
         barber_name = escape(barber.name)
         barber_available = 'доступен' if barber.is_available else 'недоступен'
@@ -1469,11 +1469,11 @@ async def choose_barber_for_schedule(callback: CallbackQuery, state: FSMContext,
     await state.set_state(AdminScheduleState.choosing_barber)
 
     barber_repo = BarberRepository(session)
-    all_barbers = await barber_repo.get_all_barbers()
+    all_barbers = await barber_repo.get_staff_barbers()
 
     if not all_barbers:
         await callback.message.edit_text(
-            text="😔 <b>На данный момент в базе нет барберов</b>",
+            text="😔 <b>В команде пока нет барберов.</b>",
             reply_markup=back_to_barbers_kb
         )
         await callback.answer()

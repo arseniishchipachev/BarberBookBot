@@ -184,9 +184,11 @@ class BarberRepository:
         booked_dates = list(result.all())
         return booked_dates
 
-    async def get_all_barbers(self) -> list[BarberDTO]:
-        """Получить всех мастеров."""
-        query = select(Barber)
+    async def get_staff_barbers(self) -> list[BarberDTO]:
+        """Получить мастеров, которые ещё числятся в команде."""
+        query = select(Barber).where(
+            or_(Barber.dismissal_date.is_(None), Barber.dismissal_date > today_local())
+        )
         result = await self.session.scalars(query)
         barbers = result.all()
 
