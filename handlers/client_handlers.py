@@ -36,7 +36,7 @@ from keyboards.client_kb import show_info_kb as inline_show_info_kb
 from keyboards.common import MAIN_MENU_TEXT, main_reply_kb
 from services.schedule import get_work_day, get_working_dates
 from services.slots import get_unavailable_slots, WORKING_HOURS
-from utils.clock import now_local
+from utils.clock import now_local, today_local
 
 user_private_router = Router()
 
@@ -128,10 +128,14 @@ async def process_book_now(callback: types.CallbackQuery, session: AsyncSession)
         return
 
     text_lines = ["📋 <b>Ваши актуальные записи:</b>\n"]
-    for appointment, barber, service in bookings:
+    for appointment, barber in bookings:
         formatted_date = appointment.appointment_date.strftime("%d.%m.%Y в %H:%M")
+        service_name = escape(appointment.service_name)
+        service_price = appointment.service_price
+        if service_price is not None:
+            service_name += f" ({service_price} ₽)"
         text_lines.append(
-            f"▫️ <b>Услуга:</b> {escape(service.service_name)} ({service.price} ₽)\n"
+            f"▫️ <b>Услуга:</b> {service_name}\n"
             f"💈 <b>Барбер:</b> {escape(barber.full_name)}\n"
             f"📅 <b>Время:</b> {formatted_date}\n"
         )
@@ -186,10 +190,16 @@ async def haircut(callback: types.CallbackQuery, state: FSMContext, session: Asy
 @user_private_router.callback_query(BookingState.choosing_service, F.data.startswith('select_service:'))
 async def select_barber(callback: types.CallbackQuery, state: FSMContext, session: AsyncSession):
     service_id = int(callback.data.split(':')[1])
-    await state.update_data(service_id=service_id)
 
     service_repo = ServiceRepository(session)
     service = await service_repo.get_service_by_id(service_id)
+    if service is None:
+        await state.clear()
+        await callback.message.edit_text(text="😔 Эта услуга больше недоступна.", reply_markup=inline_show_info_kb)
+        await callback.answer()
+        return
+
+    await state.update_data(service_id=service_id)
     user_data = await state.get_data()
 
     barber_repo = BarberRepository(session)
@@ -326,6 +336,10 @@ async def process_date_selected(callback: types.CallbackQuery, state: FSMContext
     target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
 
     barber_repo = BarberRepository(session)
+    barber = await barber_repo.get_barber_by_id(barber_id)
+    if barber is None or not barber.can_book_on(target_date):
+        await callback.answer("Мастер недоступен для записи на эту дату.", show_alert=True)
+        return
 
     work_day = await get_work_day(barber_repo,barber_id, target_date)
 
@@ -381,9 +395,12 @@ async def back_to_dates(callback: types.CallbackQuery, state: FSMContext, sessio
     )
     await callback.answer()
 
-async def build_booking_summary(session: AsyncSession, data: dict) -> str:
+async def build_booking_summary(session: AsyncSession, data: dict) -> str | None:
     service_repo = ServiceRepository(session)
     service = await service_repo.get_service_by_id(data["service_id"])
+    if service is None:
+        return None
+
     barber_repo = BarberRepository(session)
     barber = await barber_repo.get_barber_by_id(data["barber_id"])
 
@@ -410,6 +427,11 @@ async def process_time_selected(callback: types.CallbackQuery, state: FSMContext
 
     data = await state.get_data()
     summary_text = await build_booking_summary(session, data)
+    if summary_text is None:
+        await state.clear()
+        await callback.message.edit_text(text="😔 Эта услуга больше недоступна.", reply_markup=inline_show_info_kb)
+        await callback.answer()
+        return
 
     user_repo = UserRepository(session)
     user_data = await user_repo.get_by_id(callback.from_user.id)
@@ -448,6 +470,10 @@ async def process_phone_contact(message: types.Message, state: FSMContext, sessi
     await user_repo.update_phone(message.from_user.id, phone)
 
     summary_text = await build_booking_summary(session, data)
+    if summary_text is None:
+        await state.clear()
+        await message.answer(text="😔 Эта услуга больше недоступна.", reply_markup=inline_show_info_kb)
+        return
 
     await state.set_state(BookingState.confirm_booking)
     await message.answer(text="✅ Номер сохранён!", reply_markup=main_reply_kb)
@@ -469,6 +495,10 @@ async def process_waiting_phone(message: types.Message, state: FSMContext, sessi
     user_repo = UserRepository(session)
     await user_repo.update_phone(message.from_user.id, phone)
     summary_text = await build_booking_summary(session, data)
+    if summary_text is None:
+        await state.clear()
+        await message.answer(text="😔 Эта услуга больше недоступна.", reply_markup=inline_show_info_kb)
+        return
 
     await state.set_state(BookingState.confirm_booking)
     await message.answer(text="✅ Номер сохранён!", reply_markup=main_reply_kb)
@@ -503,7 +533,27 @@ async def confirm_booking(callback: types.CallbackQuery, state: FSMContext, sess
     created_booking = await barber_repo.add_booking(booking_dto)
 
     if created_booking is None:
-        target_date = datetime.strptime(user_data["selected_date"], "%Y-%m-%d").date()
+        service_repo = ServiceRepository(session)
+        if await service_repo.get_service_by_id(booking_dto.service_id) is None:
+            await state.clear()
+            await callback.message.edit_text(
+                text="😔 Эта услуга больше недоступна.",
+                reply_markup=inline_show_info_kb
+            )
+            await callback.answer()
+            return
+
+        target_date = booking_dt.date()
+        barber = await barber_repo.get_barber_by_id(booking_dto.barber_id)
+        if barber is None or not barber.can_book_on(target_date):
+            await state.clear()
+            await callback.message.edit_text(
+                text="😔 Мастер больше недоступен для записи на эту дату.",
+                reply_markup=inline_show_info_kb
+            )
+            await callback.answer()
+            return
+
         booked_slots = await get_unavailable_slots(barber_repo, user_data["barber_id"], target_date)
         await callback.message.edit_text(
             text="😔 Это время только что заняли. Выберите другое",
@@ -589,6 +639,9 @@ async def show_barber_profile(callback: types.CallbackQuery, session: AsyncSessi
     barber_id = int(callback.data.split(':')[1])
     barber_repo = BarberRepository(session)
     barber = await barber_repo.get_barber_by_id(barber_id)
+    if barber is None or not barber.can_book_on(today_local()):
+        await callback.answer("Мастер недоступен для записи.", show_alert=True)
+        return
 
     text = (
         f"💈 <b>Мастер:</b> {escape(barber.name)}\n"

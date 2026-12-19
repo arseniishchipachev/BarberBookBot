@@ -51,6 +51,7 @@ class Barber(Base):
     description: Mapped[str | None] = mapped_column(String(256), nullable=True)
     phone: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
     is_available: Mapped[bool] = mapped_column(Boolean, default=True)
+    dismissal_date: Mapped[date | None] = mapped_column(Date)
     invite_token: Mapped[str | None] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
@@ -119,6 +120,8 @@ class Appointment(Base):
     user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"))
     barber_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("barbers.id"))
     service_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("services.id"))
+    deleted_service_name: Mapped[str | None] = mapped_column(String(128))
+    deleted_service_price: Mapped[int | None] = mapped_column(Integer)
 
     appointment_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     status: Mapped[AppointmentStatus] = mapped_column(Enum(AppointmentStatus), default=AppointmentStatus.CONFIRMED)
@@ -127,7 +130,19 @@ class Appointment(Base):
 
     user: Mapped["User"] = relationship(back_populates="appointments")
     barber: Mapped["Barber"] = relationship(back_populates="appointments")
-    service: Mapped["Service"] = relationship(back_populates="appointments")
+    service: Mapped[Optional["Service"]] = relationship(back_populates="appointments")
+
+    @property
+    def service_name(self) -> str:
+        if self.service is not None:
+            return self.service.service_name
+        return self.deleted_service_name or "Услуга не указана"
+
+    @property
+    def service_price(self) -> int | None:
+        if self.service is not None:
+            return self.service.price
+        return self.deleted_service_price
 
 class ShiftPattern(Base):
     __tablename__ = "shift_patterns"

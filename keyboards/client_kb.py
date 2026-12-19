@@ -104,9 +104,9 @@ def get_barber_profile_kb(barber_id: int) -> InlineKeyboardMarkup:
 
 def get_user_bookings_kb(bookings) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    for appointment, barber, service in bookings:
+    for appointment, _ in bookings:
         builder.row(InlineKeyboardButton(
-            text=f"❌ Отменить: {service.service_name}",
+            text=f"❌ Отменить: {appointment.service_name}",
             callback_data=f"cancel_user_booking:{appointment.id}"
         ))
     builder.row(

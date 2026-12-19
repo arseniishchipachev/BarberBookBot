@@ -9,6 +9,10 @@ class BarberDTO:
     number: str
     is_available: bool
     user_id: int
+    dismissal_date: date | None = None
+
+    def can_book_on(self, target_date: date) -> bool:
+        return self.is_available and (self.dismissal_date is None or target_date < self.dismissal_date)
 
 @dataclass
 class ServiceDTO:

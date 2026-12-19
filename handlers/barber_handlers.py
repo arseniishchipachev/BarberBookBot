@@ -215,7 +215,7 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
                     f"   📝 {reason_text}\n"
                 )
             else:
-                service_title = escape(app.service.service_name) if app.service else "Услуга не указана"
+                service_title = escape(app.service_name)
                 client_name = escape(app.user.full_name) if app.user else "Клиент"
 
                 text_lines.append(

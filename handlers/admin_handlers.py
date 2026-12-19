@@ -4,16 +4,16 @@ from config import SHOP_OPEN_TIME, SHOP_CLOSE_TIME
 from datetime import date, time, timedelta
 from html import escape
 
-from aiogram import Router, F
+from aiogram import Bot, Router, F
 from aiogram import types
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from aiogram.utils.deep_linking import create_start_link
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import RequestStatus, AppointmentStatus
+from database.models import RequestStatus, AppointmentStatus, Appointment
 from database.repository import BarberRepository, AppointmentRepository, ServiceRepository
 from filters.role import AdminFilter
 from handlers.states import AdminChangeServiceState, AdminNewServiceState, AdminChangeBarberState, AdminNewBarberState, \
@@ -29,10 +29,11 @@ from keyboards.admin_kb import admin_menu_kb, slots_today_kb, \
     confirm_adding_new_barber_kb, \
     choose_request_kb, confirm_or_cancel_request_kb, back_to_request_kb, get_barbers_for_schedule, choose_schedule_kb, \
     get_schedule_dates_kb, \
-    choose_work_time_kb, confirm_make_schedule_kb, back_to_schedule_templates_kb, back_to_choose_work_time_kb
+    choose_work_time_kb, confirm_make_schedule_kb, back_to_schedule_templates_kb, back_to_choose_work_time_kb, \
+    get_dismissal_appointments_kb, confirm_barber_dismissal_kb
 from keyboards.client_kb import get_main_menu_kb
 from keyboards.common import MAIN_MENU_TEXT, REASON_MAP
-from services.schedule import keep_booked_days_working, get_status_change
+from services.schedule import keep_booked_days_working, get_status_change, find_dismissal_date
 from utils.clock import today_local, now_local
 
 admin_router = Router(name="admin")
@@ -177,34 +178,15 @@ async def show_day_slots(callback: CallbackQuery, session: AsyncSession):
     )
     await callback.answer()
 
-@admin_router.callback_query(F.data.startswith("admin_cancel:"))
-async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
-    appointment_id = int(callback.data.split(":")[1])
-    appointment_repo = AppointmentRepository(session)
-
-    appointment = await appointment_repo.get_appointment_by_id(appointment_id)
-    if appointment is None:
-        await callback.message.edit_text(
-            text="😔 Такой записи уже нет в базе.",
-            reply_markup=back_to_admin_menu_kb
-        )
-        await callback.answer()
-        return
-
-    if appointment.appointment_date < now_local():
-        await callback.message.edit_text(
-            text="😔 Это время уже прошло",
-            reply_markup=back_to_admin_menu_kb
-        )
-        await callback.answer()
-        return
-
+async def _cancel_appointment_and_notify(
+    bot: Bot, appointment_repo: AppointmentRepository, appointment: Appointment
+) -> str:
     is_blocked = appointment.status == AppointmentStatus.BLOCKED
     slot_dt = appointment.appointment_date
     barber_tg_id = appointment.barber.user_id
     client_tg_id = appointment.user_id
     client_name = escape(appointment.user.full_name) if appointment.user else "Клиент"
-    service_name = escape(appointment.service.service_name) if appointment.service else "Услуга не указана"
+    service_name = escape(appointment.service_name)
     date_time_text = (
         f"📅 <b>Дата:</b> {slot_dt:%d.%m.%Y}\n"
         f"🕒 <b>Время:</b> {slot_dt:%H:%M}"
@@ -226,13 +208,13 @@ async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
 
     if barber_tg_id:
         try:
-            await callback.bot.send_message(chat_id=barber_tg_id, text=barber_text)
+            await bot.send_message(chat_id=barber_tg_id, text=barber_text)
         except TelegramAPIError as error:
             logger.warning("Не удалось уведомить барбера %s: %s", barber_tg_id, error)
 
     if not is_blocked and client_tg_id:
         try:
-            await callback.bot.send_message(
+            await bot.send_message(
                 chat_id=client_tg_id,
                 text=(
                     f"❌ <b>Ваша запись отменена администратором</b>\n\n"
@@ -244,6 +226,22 @@ async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
         except TelegramAPIError as error:
             logger.warning("Не удалось уведомить клиента %s: %s", client_tg_id, error)
 
+    return admin_text
+
+
+@admin_router.callback_query(F.data.startswith("admin_cancel:"))
+async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
+    appointment_id = int(callback.data.split(":")[1])
+    appointment_repo = AppointmentRepository(session)
+
+    appointment = await appointment_repo.get_appointment_by_id(appointment_id, for_update=True)
+    if appointment is None:
+        admin_text = "😔 Такой записи уже нет в базе."
+    elif appointment.appointment_date < now_local():
+        admin_text = "😔 Это время уже прошло"
+    else:
+        admin_text = await _cancel_appointment_and_notify(callback.bot, appointment_repo, appointment)
+
     await callback.message.edit_text(text=admin_text, reply_markup=back_to_admin_menu_kb)
     await callback.answer()
 
@@ -252,7 +250,7 @@ async def cancel_appointment(callback: CallbackQuery, session: AsyncSession):
 async def services_panel(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
-        "⚙️ <b>Здесь ты можешь изменить уже существующие услуги или добавить новые.</b>\n\n"
+        "⚙️ <b>Здесь ты можешь добавить, изменить или удалить услугу.</b>\n\n"
         "👇 Выбери интересующее тебя действие:",
         reply_markup=services_menu_kb
     )
@@ -260,13 +258,13 @@ async def services_panel(callback: CallbackQuery, state: FSMContext):
 
 
 @admin_router.callback_query(F.data == "change_service")
-async def change_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+async def change_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession, notice: str = ""):
     service_repo = ServiceRepository(session)
     services_data = await service_repo.get_all_services()
 
     if not services_data:
         await callback.message.edit_text(
-            text='😔 <b>На данный момент в базе нет услуг, которые вы бы могли изменить.</b>\n\n'
+            text=notice + '😔 <b>На данный момент в базе нет услуг, которые вы бы могли изменить.</b>\n\n'
                  'Так как база пуста, ты можешь создать новую услугу или перейти в главное меню.\n\n'
                  '👇 Выбери интересующее тебя действие:',
             reply_markup=add_service_or_back_to_admin_menu_kb
@@ -276,7 +274,7 @@ async def change_service(callback: CallbackQuery, state: FSMContext, session: As
 
     await state.set_state(AdminChangeServiceState.choosing_service)
 
-    text_lines = ["✂️ <b>Все доступные услуги:</b>\n\n"]
+    text_lines = [notice, "✂️ <b>Все доступные услуги:</b>\n\n"]
     for service in services_data:
         service_name = escape(service.service_name)
         text_lines.append(f"<b>{service_name}:</b> {service.price} ₽\n")
@@ -324,10 +322,29 @@ async def choosing_field_for_service(callback: CallbackQuery, state: FSMContext,
              f'<b>• Категория:</b> {category}\n'
              f'<b>• Стоимость:</b> {service_data.price}₽\n'
              f'<b>• Описание:</b> {description_service}\n\n'
-             '👇 <b>Выбери параметр, который необходимо изменить:</b>',
-        reply_markup=get_field_kb
+             '👇 <b>Выбери действие:</b>',
+        reply_markup=get_field_kb(service_id)
     )
     await callback.answer()
+
+
+@admin_router.callback_query(AdminChangeServiceState.choosing_field, F.data.startswith("admin_delete_service:"))
+async def delete_service(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    service_id = int(callback.data.split(":", 1)[1])
+    data = await state.get_data()
+    if data.get("service_id") != service_id:
+        await callback.answer("Сначала открой карточку этой услуги.", show_alert=True)
+        return
+
+    service_repo = ServiceRepository(session)
+    service_name = await service_repo.delete_service(service_id)
+    if service_name is None:
+        notice = "😔 Услуга уже удалена.\n\n"
+    else:
+        notice = f"✅ Услуга «{escape(service_name)}» удалена.\n\n"
+
+    await state.clear()
+    await change_service(callback, state, session, notice)
 
 
 FIELD_MAP = {
@@ -794,6 +811,8 @@ async def get_barbers_for_changing(callback: CallbackQuery, state: FSMContext, s
         AdminChangeBarberState.choosing_barber,
         AdminChangeBarberState.waiting_for_value,
         AdminChangeBarberState.choosing_available,
+        AdminChangeBarberState.choosing_field,
+        AdminChangeBarberState.dismissing_barber,
     ),
     F.data.startswith("admin_barber:")
 )
@@ -836,7 +855,7 @@ async def choosing_field_for_barber(callback: CallbackQuery, state: FSMContext, 
         change_text = ("завтра" if change_date == today + timedelta(days=1) else f"с {change_date:%d.%m}")
         work_status_text += (f", выходной {change_text}" if is_working_today else f", выходит {change_text}")
 
-    await state.update_data(barber_id=barber_id)
+    await state.update_data(barber_id=barber_id, dismissal_date=None)
     await state.set_state(AdminChangeBarberState.choosing_field)
 
     await callback.message.edit_text(
@@ -856,6 +875,171 @@ async def choosing_field_for_barber(callback: CallbackQuery, state: FSMContext, 
     )
     await callback.answer()
 
+async def _get_dismissal_appointments(
+    appointment_repo: AppointmentRepository, barber_id: int, dismissal_date: date, *, for_update: bool = False
+) -> list[Appointment]:
+    appointments = await appointment_repo.get_barber_appointments_from_date(
+        barber_id, dismissal_date, for_update=for_update
+    )
+    current_time = now_local()
+    return [appointment for appointment in appointments if appointment.appointment_date >= current_time]
+
+
+async def _show_dismissal_appointments(
+    callback: CallbackQuery, state: FSMContext, barber_id: int, dismissal_date: date,
+    appointments: list[Appointment], use_today: bool
+) -> None:
+    text_lines = ["❌ <b>Увольнение барбера</b>\n"]
+    if use_today:
+        text_lines.append(
+            "По графику не удалось определить последний рабочий день. "
+            "Мастера можно уволить сегодня."
+        )
+
+    text_lines.append(f"Дата увольнения — {dismissal_date:%d.%m.%Y}.")
+
+    if appointments:
+        await state.set_state(AdminChangeBarberState.choosing_field)
+        text_lines.append("\nПеред увольнением отмени эти записи:")
+        for appointment in appointments:
+            client_name = (
+                escape(appointment.user.full_name)
+                if appointment.user
+                else "Клиент не указан"
+            )
+            text_lines.append(
+                f"📅 {appointment.appointment_date:%d.%m.%Y} "
+                f"🕐 {appointment.appointment_date:%H:%M} — 👤 {client_name}"
+            )
+        reply_markup = get_dismissal_appointments_kb(barber_id, appointments)
+    else:
+        await state.set_state(AdminChangeBarberState.dismissing_barber)
+        text_lines.append("\nЗаписей для отмены нет.")
+        reply_markup = confirm_barber_dismissal_kb(barber_id)
+
+    try:
+        await callback.message.edit_text(text="\n".join(text_lines), reply_markup=reply_markup)
+    except TelegramBadRequest as error:
+        if "message is not modified" not in error.message:
+            raise
+
+
+@admin_router.callback_query(AdminChangeBarberState.choosing_field, F.data.startswith("admin_dismiss_barber:"))
+async def show_barber_dismissal(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    barber_id = int(callback.data.split(":", 1)[1])
+    today = today_local()
+    barber_repo = BarberRepository(session)
+    barber = await barber_repo.get_barber_by_id(barber_id)
+    if barber is None:
+        await callback.answer("Барбер не найден.", show_alert=True)
+        return
+    if barber.dismissal_date is not None:
+        await callback.answer(f"Увольнение уже оформлено с {barber.dismissal_date:%d.%m.%Y}.", show_alert=True)
+        return
+
+    dismissal_date = await find_dismissal_date(barber_repo, barber_id, today)
+    use_today = dismissal_date is None
+    dismissal_date = dismissal_date or today
+
+    await state.update_data(
+        barber_id=barber_id,
+        dismissal_date=dismissal_date.isoformat(),
+        dismissal_uses_today=use_today,
+    )
+    appointment_repo = AppointmentRepository(session)
+    appointments = await _get_dismissal_appointments(appointment_repo, barber_id, dismissal_date)
+    await _show_dismissal_appointments(callback, state, barber_id, dismissal_date, appointments, use_today)
+    await callback.answer()
+
+
+@admin_router.callback_query(AdminChangeBarberState.choosing_field, F.data.startswith("admin_dismiss_cancel:"))
+async def cancel_dismissal_appointment(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    appointment_id = int(callback.data.split(":", 1)[1])
+    data = await state.get_data()
+    if not data.get("dismissal_date"):
+        await callback.answer("Сначала открой экран увольнения барбера.", show_alert=True)
+        return
+
+    barber_id = data["barber_id"]
+    dismissal_date = date.fromisoformat(data["dismissal_date"])
+    appointment_repo = AppointmentRepository(session)
+    appointment = await appointment_repo.get_appointment_by_id(appointment_id, for_update=True)
+    if (
+        appointment is not None
+        and appointment.barber_id == barber_id
+        and appointment.status == AppointmentStatus.CONFIRMED
+        and appointment.appointment_date.date() >= dismissal_date
+        and appointment.appointment_date >= now_local()
+    ):
+        await callback.answer()
+        await _cancel_appointment_and_notify(callback.bot, appointment_repo, appointment)
+    else:
+        await callback.answer("Эта запись больше не доступна для отмены.")
+
+    appointments = await _get_dismissal_appointments(appointment_repo, barber_id, dismissal_date)
+    await _show_dismissal_appointments(
+        callback, state, barber_id, dismissal_date, appointments, data["dismissal_uses_today"]
+    )
+
+
+@admin_router.callback_query(AdminChangeBarberState.choosing_field, F.data.startswith("admin_dismiss_cancel_all:"))
+async def cancel_all_dismissal_appointments(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    barber_id = int(callback.data.split(":", 1)[1])
+    data = await state.get_data()
+    if barber_id != data.get("barber_id") or not data.get("dismissal_date"):
+        await callback.answer("Сначала открой экран увольнения этого барбера.", show_alert=True)
+        return
+
+    dismissal_date = date.fromisoformat(data["dismissal_date"])
+    appointment_repo = AppointmentRepository(session)
+    appointments = await _get_dismissal_appointments(appointment_repo, barber_id, dismissal_date, for_update=True)
+    await callback.answer()
+    for appointment in appointments:
+        await _cancel_appointment_and_notify(callback.bot, appointment_repo, appointment)
+
+    appointments = await _get_dismissal_appointments(appointment_repo, barber_id, dismissal_date)
+    await _show_dismissal_appointments(
+        callback, state, barber_id, dismissal_date, appointments, data["dismissal_uses_today"]
+    )
+
+
+@admin_router.callback_query(
+    AdminChangeBarberState.dismissing_barber, F.data.startswith("admin_confirm_barber_dismissal:")
+)
+async def confirm_barber_dismissal(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
+    barber_id = int(callback.data.split(":", 1)[1])
+    data = await state.get_data()
+    if barber_id != data.get("barber_id") or not data.get("dismissal_date"):
+        await callback.answer("Сначала открой экран увольнения этого барбера.", show_alert=True)
+        return
+
+    barber_repo = BarberRepository(session)
+    barber = await barber_repo.get_barber_by_id(barber_id, for_update=True)
+    if barber is None:
+        await callback.answer("Барбер не найден.", show_alert=True)
+        return
+    if barber.dismissal_date is not None:
+        await callback.answer(f"Увольнение уже оформлено с {barber.dismissal_date:%d.%m.%Y}.", show_alert=True)
+        return
+
+    dismissal_date = date.fromisoformat(data["dismissal_date"])
+    appointment_repo = AppointmentRepository(session)
+    appointments = await _get_dismissal_appointments(appointment_repo, barber_id, dismissal_date)
+    if appointments:
+        await _show_dismissal_appointments(
+            callback, state, barber_id, dismissal_date, appointments, data["dismissal_uses_today"]
+        )
+        await callback.answer("У мастера появились записи для отмены.")
+        return
+
+    await barber_repo.schedule_dismissal(barber_id, dismissal_date)
+    await state.clear()
+    await callback.message.edit_text(
+        text=f"✅ Увольнение барбера с {dismissal_date:%d.%m.%Y} оформлено.",
+        reply_markup=back_to_barbers_or_admin_menu_kb
+    )
+    await callback.answer()
+
 
 FIELD_BARBER_MAP = {
     "name": "Имя",
@@ -863,7 +1047,6 @@ FIELD_BARBER_MAP = {
     "number": "Телефон",
     "is_available": "Доступность"
 }
-
 
 @admin_router.callback_query(AdminChangeBarberState.choosing_field, F.data.startswith("admin_change_barber:"))
 async def new_field_for_barber(callback: CallbackQuery, state: FSMContext, session: AsyncSession):

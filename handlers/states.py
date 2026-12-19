@@ -41,6 +41,7 @@ class AdminScheduleState(StatesGroup):
 class AdminChangeBarberState(StatesGroup):
     choosing_barber = State()
     choosing_field = State()
+    dismissing_barber = State()
     waiting_for_value = State()
     choosing_available = State()
     confirm = State()

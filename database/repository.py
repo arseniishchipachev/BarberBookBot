@@ -1,6 +1,6 @@
 from datetime import date, datetime, time
 
-from sqlalchemy import select, func, update
+from sqlalchemy import delete, select, func, or_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from database.models import Barber, Service, ServiceCategory, Appointment, User, Schedule, WeekendRequest, \
     RequestStatus, AppointmentStatus, BlockReason, UserRole, ShiftPattern
-from utils.clock import now_local
+from utils.clock import now_local, today_local
 from .dto import BarberDTO, BookingDTO, ServiceDTO, UserDTO, WeekendRequestDTO, ShiftPatternDTO
 
 BARBER_DTO_TO_COLUMN = {
@@ -25,7 +25,10 @@ class BarberRepository:
 
     async def get_active_barbers(self) -> list[BarberDTO]:
         """Получить всех активных мастеров."""
-        query = select(Barber).where(Barber.is_available.is_(True))
+        query = select(Barber).where(
+            Barber.is_available.is_(True),
+            or_(Barber.dismissal_date.is_(None), Barber.dismissal_date > today_local()),
+        )
         result = await self.session.scalars(query)
         barbers = result.all()
 
@@ -36,7 +39,8 @@ class BarberRepository:
                 description=b.description or "",
                 number=b.phone,
                 is_available=b.is_available,
-                user_id=b.user_id
+                user_id=b.user_id,
+                dismissal_date=b.dismissal_date,
             )
             for b in barbers
         ]
@@ -63,7 +67,7 @@ class BarberRepository:
     async def bind_barber_by_token(self, token: str, user_id: int) -> Barber | None:
         """Привязать Telegram-аккаунт к барберу по ссылке-приглашению"""
         barber = await self.session.scalar(
-            select(Barber).where(Barber.invite_token == token)
+            select(Barber).where(Barber.invite_token == token, Barber.dismissal_date.is_(None)).with_for_update()
         )
         if barber is None:
             return None
@@ -193,7 +197,8 @@ class BarberRepository:
                 description=b.description or "",
                 number=b.phone,
                 is_available=b.is_available,
-                user_id=b.user_id
+                user_id=b.user_id,
+                dismissal_date=b.dismissal_date,
             )
             for b in barbers
         ]
@@ -213,9 +218,11 @@ class BarberRepository:
             return False
         return True
 
-    async def get_barber_by_id(self, barber_id: int) -> BarberDTO | None:
+    async def get_barber_by_id(self, barber_id: int, *, for_update: bool = False) -> BarberDTO | None:
         """Получить мастера по его ID."""
-        barber: Barber | None = await self.session.get(Barber, barber_id)
+        barber: Barber | None = await self.session.get(
+            Barber, barber_id, with_for_update=True if for_update else None
+        )
         if not barber:
             return None
 
@@ -225,7 +232,8 @@ class BarberRepository:
             description=barber.description or "",
             number=barber.phone,
             is_available=barber.is_available,
-            user_id=barber.user_id
+            user_id=barber.user_id,
+            dismissal_date=barber.dismissal_date,
         )
 
     async def get_by_user_id(self, user_id: int) -> BarberDTO | None:
@@ -241,11 +249,35 @@ class BarberRepository:
             description=barber.description or "",
             number=barber.phone,
             is_available=barber.is_available,
-            user_id=barber.user_id
+            user_id=barber.user_id,
+            dismissal_date=barber.dismissal_date,
         )
+
+    async def schedule_dismissal(self, barber_id: int, dismissal_date: date) -> None:
+        dismiss_today = dismissal_date <= today_local()
+        stmt = (
+            update(Barber)
+            .where(Barber.id == barber_id)
+            .values(dismissal_date=dismissal_date, invite_token=None)
+            .returning(Barber.user_id)
+        )
+        if dismiss_today:
+            stmt = stmt.values(is_available=False)
+        user_id = await self.session.scalar(stmt)
+
+        if dismiss_today and user_id is not None:
+            await self.session.execute(
+                update(User)
+                .where(User.id == user_id, User.role == UserRole.BARBER)
+                .values(role=UserRole.CLIENT)
+            )
 
     async def add_booking(self, booking: BookingDTO) -> int | None:
         """Сохранить бронирование в таблицу appointments и вернуть его ID."""
+        barber = await self.get_barber_by_id(booking.barber_id, for_update=True)
+        if barber is None or not barber.can_book_on(booking.date_time.date()):
+            return None
+
         new_appointment = Appointment(
             user_id=booking.user_id,
             barber_id=booking.barber_id,
@@ -380,9 +412,9 @@ class BarberRepository:
     async def get_user_bookings(self, user_id: int):
         """Возвращает список активных записей пользователя вместе с инфой о мастере и услуге."""
         stmt = (
-            select(Appointment, Barber, Service)
+            select(Appointment, Barber)
             .join(Barber, Appointment.barber_id == Barber.id)
-            .join(Service, Appointment.service_id == Service.id)
+            .options(selectinload(Appointment.service))
             .where(Appointment.user_id == user_id, Appointment.appointment_date >= now_local(), Appointment.status == AppointmentStatus.CONFIRMED)
             .order_by(Appointment.appointment_date)
         )
@@ -423,6 +455,26 @@ class BarberRepository:
 class ServiceRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
+
+    async def delete_service(self, service_id: int) -> str | None:
+        service = await self.session.scalar(
+            select(Service).where(Service.id == service_id).with_for_update()
+        )
+        if service is None:
+            return None
+
+        service_name = service.service_name
+        await self.session.execute(
+            update(Appointment)
+            .where(Appointment.service_id == service_id)
+            .values(
+                service_id=None,
+                deleted_service_name=service_name,
+                deleted_service_price=service.price,
+            )
+        )
+        await self.session.execute(delete(Service).where(Service.id == service_id))
+        return service_name
 
     async def get_all_services(self) -> list[ServiceDTO]:
         """Получить все услуги с жадной загрузкой их категорий."""
@@ -627,7 +679,30 @@ class AppointmentRepository:
         result = await self.session.scalars(stmt)
         return list(result.all())
 
-    async def get_appointment_by_id(self, appointment_id: int) -> Appointment | None:
+    async def get_barber_appointments_from_date(
+        self, barber_id: int, from_date: date, *, for_update: bool = False
+    ) -> list[Appointment]:
+        start_datetime = datetime.combine(from_date, time.min)
+        stmt = (
+            select(Appointment).
+            options(
+                selectinload(Appointment.barber),
+                selectinload(Appointment.service),
+                selectinload(Appointment.user),
+            ).
+            where(
+                Appointment.barber_id == barber_id,
+                Appointment.appointment_date >= start_datetime,
+                Appointment.status == AppointmentStatus.CONFIRMED,
+            ).
+            order_by(Appointment.appointment_date, Appointment.id)
+        )
+        if for_update:
+            stmt = stmt.with_for_update()
+        result = await self.session.scalars(stmt)
+        return list(result.all())
+
+    async def get_appointment_by_id(self, appointment_id: int, *, for_update: bool = False) -> Appointment | None:
         """Получить запись по ID вместе с барбером, клиентом и услугой."""
         stmt = (
             select(Appointment)
@@ -638,6 +713,8 @@ class AppointmentRepository:
             )
             .where(Appointment.id == appointment_id)
         )
+        if for_update:
+            stmt = stmt.with_for_update()
         return await self.session.scalar(stmt)
 
     async def delete_appointment(self, appointment: Appointment) -> None:

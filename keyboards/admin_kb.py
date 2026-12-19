@@ -1,10 +1,11 @@
-from datetime import timedelta
+from datetime import timedelta, date
 
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from database.dto import BarberDTO
-from database.models import AppointmentStatus
+from database.models import AppointmentStatus, Appointment
+from database.repository import AppointmentRepository
 from keyboards.common import RU_WEEKDAYS
 from utils.clock import now_local
 from utils.clock import today_local
@@ -107,21 +108,25 @@ back_to_choose_service_kb = InlineKeyboardMarkup(
     ]
 )
 
-get_field_kb = InlineKeyboardMarkup(
-    inline_keyboard=[
-        [
-            InlineKeyboardButton(text="Название", callback_data="admin_choosing_field:service_name"),
-            InlineKeyboardButton(text="Категория", callback_data="admin_choosing_field:category")
-        ],
-        [
-            InlineKeyboardButton(text="Стоимость", callback_data="admin_choosing_field:price"),
-            InlineKeyboardButton(text="Описание", callback_data="admin_choosing_field:description")
-        ],
-        [
-            InlineKeyboardButton(text="⬅️ Назад", callback_data="change_service")
+def get_field_kb(service_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Название", callback_data="admin_choosing_field:service_name"),
+                InlineKeyboardButton(text="Категория", callback_data="admin_choosing_field:category")
+            ],
+            [
+                InlineKeyboardButton(text="Стоимость", callback_data="admin_choosing_field:price"),
+                InlineKeyboardButton(text="Описание", callback_data="admin_choosing_field:description")
+            ],
+            [
+                InlineKeyboardButton(text="❌ Удалить услугу", callback_data=f"admin_delete_service:{service_id}")
+            ],
+            [
+                InlineKeyboardButton(text="⬅️ Назад", callback_data="change_service")
+            ]
         ]
-    ]
-)
+    )
 
 def get_new_category_kb(service_id: int) -> InlineKeyboardMarkup:
     buttons =[
@@ -283,10 +288,47 @@ def get_field_for_barber_kb(barber_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🛠 Изменить график", callback_data=f"make_schedule_for:{barber_id}")
         ],
         [
+            InlineKeyboardButton(text="❌ Уволить барбера", callback_data=f"admin_dismiss_barber:{barber_id}")
+        ],
+        [
             InlineKeyboardButton(text="⬅️ Назад", callback_data="change_barber")
         ]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+def get_dismissal_appointments_kb(barber_id: int, appointments: list[Appointment]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for app in appointments:
+        client_name = app.user.full_name if app.user else "Клиент не указан"
+        app_date = app.appointment_date.strftime("%d.%m %H:%M")
+        builder.row(
+            InlineKeyboardButton(
+                text=f"❌ {app_date} — {client_name}",
+                callback_data=f"admin_dismiss_cancel:{app.id}"
+            )
+        )
+
+    builder.row(
+        InlineKeyboardButton(
+            text=f"❌ Отменить все записи",
+            callback_data=f"admin_dismiss_cancel_all:{barber_id}"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin_barber:{barber_id}")
+    )
+    return builder.as_markup()
+
+def confirm_barber_dismissal_kb(barber_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(
+                text="❌ Уволить барбера",
+                callback_data=f"admin_confirm_barber_dismissal:{barber_id}"
+            )],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin_barber:{barber_id}")]
+        ]
+    )
 
 def back_to_barbers_field_kb(barber_id: int) -> InlineKeyboardMarkup:
     buttons = [
