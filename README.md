@@ -4,6 +4,10 @@ Telegram-бот для онлайн-записи в барбершоп. В бо�
 
 Написан на Python: aiogram 3, SQLAlchemy 2 (async), PostgreSQL.
 
+<p align="center">
+  <img src="docs/assets/BarberBookBot-Booking.gif" width="320" alt="Запись в BarberBookBot от выбора стрижки и мастера до подтверждения визита">
+</p>
+
 ## Возможности
 
 ### Клиент
@@ -24,8 +28,9 @@ Telegram-бот для онлайн-записи в барбершоп. В бо�
 - Заявка на выходной, которую одобряет администратор.
 
 ### Администратор
-- Добавление и редактирование услуг.
+- Добавление, редактирование и удаление услуг. При удалении услуги в оформленных записях сохраняются её название и цена.
 - Добавление барберов и редактирование их данных, включение и отключение записи к мастеру.
+- Увольнение барбера с учётом графика. Администратор видит записи с даты увольнения и может отменить их по одной или все сразу. С даты увольнения мастер скрывается из списков команды и становится недоступен для записи.
 - График смен для каждого барбера: 2/2, 3/3, 5/2 или свой вариант N/M, свои рабочие часы. Если на новые выходные уже есть записи, эти дни остаются рабочими, и бот предупреждает об этом.
 - В карточке барбера видно его текущий график и статус: работает сегодня или нет и когда это поменяется.
 - Расписание всех мастеров на любой день с возможностью отменить запись или снять блокировку.
@@ -36,7 +41,7 @@ Telegram-бот для онлайн-записи в барбершоп. В бо�
 - aiogram 3 (FSM, роутеры, middleware, фильтры ролей)
 - PostgreSQL + SQLAlchemy 2 (async) + asyncpg
 - Alembic для миграций
-- Docker Compose для базы данных
+- Docker и Docker Compose для запуска бота и базы данных
 
 ## Структура проекта
 ```
@@ -51,38 +56,77 @@ migrations/    миграции Alembic
 
 ## Запуск
 
-1. Клонируйте репозиторий:
-```bash
-git clone https://github.com/arseniishchipachev/BarberBookBot.git
-cd BarberBookBot
-```
+### Через Docker Compose
 
-2. Создайте виртуальное окружение и установите зависимости:
+Понадобятся Git, Docker и Docker Compose. Команды ниже подходят для Git Bash, Linux и macOS.
+
+1. Клонируйте репозиторий и создайте `.env` на основе примера.
+
+   ```bash
+   git clone https://github.com/arseniishchipachev/BarberBookBot.git
+   cd BarberBookBot
+   cp .env.example .env
+   ```
+
+2. Заполните `.env`. В `BOT_TOKEN` укажите токен бота, в `ADMINS_ID` — числовые Telegram ID администраторов через запятую. Задайте `POSTGRES_USER`, `POSTGRES_PASSWORD` и `POSTGRES_DB`. `POSTGRES_PORT` задаёт порт для подключения с компьютера. Внутри Compose бот обращается к `db:5432`.
+
+3. Запустите PostgreSQL и проверьте готовность базы.
+
+   ```bash
+   docker compose up -d db
+   docker compose exec db sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+   ```
+
+4. Когда PostgreSQL сообщит `accepting connections`, соберите образ и примените миграции.
+
+   ```bash
+   docker compose build bot
+   docker compose run --rm bot python -m alembic upgrade head
+   ```
+
+5. Для первого запуска на пустой демонстрационной базе загрузите категории, услуги и примеры профилей мастеров.
+
+   ```bash
+   docker compose run --rm bot python init_db.py
+   ```
+
+   Для чистой рабочей базы можно создать только категории и затем добавить реальные услуги и профили через админку. Откройте `psql` командой ниже.
+
+   ```bash
+   docker compose exec db sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+   ```
+
+   ```sql
+   INSERT INTO category_services (name_category)
+   VALUES ('haircut'), ('beard'), ('category_care_packages')
+   ON CONFLICT (name_category) DO NOTHING;
+   ```
+
+   Чтобы выйти из `psql`, введите `\q`. Категории достаточно подготовить один раз.
+
+6. Запустите бота и посмотрите логи.
+
+   ```bash
+   docker compose up -d bot
+   docker compose logs -f bot
+   ```
+
+   Отправьте боту `/start` и откройте каталог услуг. У аккаунта из `ADMINS_ID` в меню появится кнопка «Панель администратора».
+
+### Локальный запуск для разработки
+
+Для разработки можно запустить PostgreSQL через Compose, а бота — из виртуального окружения Python 3.12. Сначала подготовьте `.env` и запустите базу по инструкции выше. Для локального запуска оставьте `POSTGRES_HOST=localhost`.
+
 ```bash
 python -m venv .venv
-.venv\Scripts\activate        # Windows
-source .venv/bin/activate     # Linux / macOS
-pip install -r requirements.txt
-```
-
-3. Создайте файл `.env` в корне проекта:
-```
-BOT_TOKEN=токен_от_BotFather
-DB_URL=postgresql+asyncpg://postgres:password@localhost:5432/barberbook_db
-ADMINS_ID=ваш_telegram_id
-```
-Несколько администраторов можно указать через запятую.
-
-4. Запустите базу данных и примените миграции:
-```bash
-docker compose up -d
-alembic upgrade head
-```
-
-5. Запустите бота:
-```bash
+source .venv/Scripts/activate  # Windows, Git Bash
+# source .venv/bin/activate  # Linux / macOS
+python -m pip install -r requirements.txt
+python -m alembic upgrade head
 python main.py
 ```
+
+С одним токеном запускайте один экземпляр бота. Перед локальным запуском остановите контейнер бота через `docker compose stop bot`, если он запущен.
 
 ## Планы
 - Напоминания клиентам о записи за день и за пару часов.

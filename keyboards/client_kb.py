@@ -1,9 +1,13 @@
-from datetime import date, timedelta
+from datetime import timedelta
+
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+
 from database.dto import BarberDTO, ServiceDTO
-from utils.clock import now_local, today_local
+from keyboards.common import RU_WEEKDAYS
 from services.slots import WORKING_HOURS
+from utils.clock import today_local
+
 
 def get_main_menu_kb(is_admin: bool) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
@@ -100,9 +104,9 @@ def get_barber_profile_kb(barber_id: int) -> InlineKeyboardMarkup:
 
 def get_user_bookings_kb(bookings) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    for appointment, barber, service in bookings:
+    for appointment, _ in bookings:
         builder.row(InlineKeyboardButton(
-            text=f"❌ Отменить: {service.service_name}",
+            text=f"❌ Отменить: {appointment.service_name}",
             callback_data=f"cancel_user_booking:{appointment.id}"
         ))
     builder.row(
@@ -110,10 +114,6 @@ def get_user_bookings_kb(bookings) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="⬅️ Главное меню", callback_data="to_main_menu")
     )
     return builder.as_markup()
-
-
-RU_WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-
 
 def get_dates_kb(week_offset: int = 0, working_dates = None) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()

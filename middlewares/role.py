@@ -6,7 +6,9 @@ from aiogram.types import TelegramObject, User as TgUser
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import User, UserRole
+from database.models import Barber, User, UserRole
+from utils.clock import today_local
+
 
 class RoleFilterMiddleware(BaseMiddleware):
     def __init__(self, admin_ids: list[int]) -> None:
@@ -33,6 +35,12 @@ class RoleFilterMiddleware(BaseMiddleware):
 
         if user_role is None:
             user_role = UserRole.CLIENT
+        elif user_role == UserRole.BARBER:
+            dismissal_date = await session.scalar(
+                select(Barber.dismissal_date).where(Barber.user_id == tg_user.id)
+            )
+            if dismissal_date is not None and dismissal_date <= today_local():
+                user_role = UserRole.CLIENT
 
         data["user_role"] = user_role
         return await handler(event, data)

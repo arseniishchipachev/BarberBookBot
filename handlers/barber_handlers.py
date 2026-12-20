@@ -1,30 +1,28 @@
-from aiogram import Router, F
-from aiogram.types import CallbackQuery
-
-from config import config
-
-from database.models import Appointment, Schedule, RequestStatus, BlockReason
-from services.slots import get_unavailable_slots, WORKING_HOURS, now_local
-from filters.role import BarberFilter
-from aiogram.filters import CommandStart, StateFilter
-from aiogram import types
-from aiogram.fsm.context import FSMContext
-from aiogram.exceptions import TelegramAPIError
-from sqlalchemy import delete, select, func
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
-from database.repository import BarberRepository, AppointmentRepository
-from database.models import AppointmentStatus
+import logging
 from datetime import datetime
 from html import escape
-from services.schedule import get_work_day
-from keyboards.common import MAIN_MENU_TEXT, main_reply_kb
+
+from aiogram import Router, F
+from aiogram import types
+from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import CommandStart, StateFilter
+from aiogram.fsm.context import FSMContext
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from config import config
+from database.models import BlockReason
+from database.models import AppointmentStatus
+from database.repository import BarberRepository, AppointmentRepository
+from filters.role import BarberFilter
 from handlers.states import BarberScheduledState, BarberWeekendState, BarberBlockedSlotsState
+from keyboards.admin_kb import admin_weekend_request_kb
 from keyboards.barber_kb import main_menu_kb, get_cancel_reasons_kb, get_barber_dates_kb, back_to_schedule_dates_kb, \
     get_schedule_day_kb, get_reason_for_weekend_kb, back_to_dates_or_schedule_kb, confirm_weekend_kb, \
     back_to_main_menu_kb, get_time_slots_for_block_kb, get_reason_for_blocked_slots_kb, final_blocked_slot_kb
-from keyboards.admin_kb import admin_weekend_request_kb
-import logging
+from keyboards.common import MAIN_MENU_TEXT, main_reply_kb, REASON_MAP
+from services.schedule import get_work_day
+from services.slots import get_unavailable_slots, WORKING_HOURS
+from utils.clock import now_local
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +39,13 @@ async def main_menu_reply(message: types.Message, state: FSMContext):
              " для спонтанных клиентов или запланировать отдых.\n\n"
              "👇 Выбери нужное действие:",
         reply_markup=main_menu_kb
+    )
+
+@barber_router.message(CommandStart(deep_link=True))
+async def barber_start_with_invite(message: types.Message):
+    await message.answer(
+        text="Ты уже подключён как барбер",
+        reply_markup=back_to_main_menu_kb
     )
 
 @barber_router.message(CommandStart())
@@ -73,7 +78,8 @@ async def main_menu(callback: types.CallbackQuery, state: FSMContext):
 async def choose_cancel_reason(callback: types.CallbackQuery, session: AsyncSession):
     booking_id = int(callback.data.split(":")[1])
 
-    appointment: Appointment | None = await session.get(Appointment, booking_id)
+    appointment_repo = AppointmentRepository(session)
+    appointment = await appointment_repo.get_appointment_by_id(booking_id)
     if appointment is None:
         await callback.answer("Запись уже была удалена.", show_alert=True)
         return
@@ -96,7 +102,8 @@ async def process_cancel_reason(callback: types.CallbackQuery, session: AsyncSes
     booking_id = int(booking_id_str)
     reason_text = REASONS_MAP.get(reason_code, "Форс-мажор")
 
-    appointment: Appointment | None = await session.get(Appointment, booking_id)
+    appointment_repo = AppointmentRepository(session)
+    appointment = await appointment_repo.get_appointment_by_id(booking_id)
     if not appointment:
         await callback.answer("Запись уже была удалена.", show_alert=True)
         return
@@ -104,8 +111,7 @@ async def process_cancel_reason(callback: types.CallbackQuery, session: AsyncSes
     client_id = appointment.user_id
     booking_time = appointment.appointment_date.strftime("%d.%m.%Y в %H:%M")
 
-    await session.delete(appointment)
-    await session.flush()
+    await appointment_repo.delete_appointment(appointment)
 
     if client_id:
         try:
@@ -189,20 +195,8 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
         await callback.answer()
         return
 
-    stmt = (
-        select(Appointment).options(
-            selectinload(Appointment.service),
-            selectinload(Appointment.user)
-        )
-        .where(
-            Appointment.barber_id==barber.id,
-            func.date(Appointment.appointment_date) == selected_date,
-            Appointment.status.in_([AppointmentStatus.CONFIRMED, AppointmentStatus.BLOCKED])
-        )
-        .order_by(Appointment.appointment_date)
-    )
-    result = await session.scalars(stmt)
-    appointments: list[Appointment] = list(result.all())
+    appointment_repo = AppointmentRepository(session)
+    appointments = await appointment_repo.get_barber_appointments_by_date(barber.id, selected_date)
 
     work_hours = f"{work_day.start_time:%H:%M} - {work_day.end_time:%H:%M}"
     text_lines = [
@@ -228,8 +222,8 @@ async def show_schedule_for_date(callback: types.CallbackQuery, state: FSMContex
                     f"   📝 {reason_text}\n"
                 )
             else:
-                service_title = app.service.service_name if app.service else "Услуга не указана"
-                client_name = app.user.full_name if app.user else "Клиент"
+                service_title = escape(app.service_name)
+                client_name = escape(app.user.full_name) if app.user else "Клиент"
 
                 text_lines.append(
                     f"▫️ <b>{time_str}</b> — {service_title}\n"
@@ -376,7 +370,7 @@ async def confirm_creation_weekend(callback: types.CallbackQuery, state: FSMCont
             await callback.bot.send_message(
                 chat_id=admin_id,
                 text=f"📅 <b>Новая заявка на выходной</b>\n\n"
-                     f"<b>Барбер:</b> {barber.name}\n"
+                     f"<b>Барбер:</b> {escape(barber.name)}\n"
                      f"<b>Дата: </b>{date_for_weekend:%d.%m.%Y}\n"
                      f"<b>Причина: </b>{reason}",
                 reply_markup=admin_weekend_request_kb(weekend_request_id=created_weekend.id)
@@ -471,11 +465,7 @@ async def choosing_reason_for_blocked(callback: types.CallbackQuery, state: FSMC
     )
     await callback.answer()
 
-REASON_MAP = {
-    'client':'‍🚶‍♂️ Клиент с улицы',
-    'break':'☕️ Перерыв / Обед',
-    'tech':'🛠 Технический блок'
-}
+
 @barber_router.callback_query(BarberBlockedSlotsState.choosing_reason, F.data.startswith('reason_for_blocked:'))
 async def get_reason_for_blocked_slots(callback: types.CallbackQuery, state: FSMContext):
     reason = callback.data.split(":")[1]

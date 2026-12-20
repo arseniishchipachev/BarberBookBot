@@ -1,10 +1,10 @@
-from datetime import date, time, timedelta
 from dataclasses import dataclass
-from utils.clock import today_local
-from database.repository import BarberRepository
+from datetime import date, time, timedelta
 
-DEFAULT_START_TIME = time(10, 0)
-DEFAULT_END_TIME = time(22, 0)
+from database.repository import BarberRepository
+from utils.clock import today_local
+from config import SHOP_OPEN_TIME, SHOP_CLOSE_TIME
+
 
 @dataclass
 class WorkDay:
@@ -26,14 +26,14 @@ async def get_work_day(barber_repo: BarberRepository, barber_id: int, target_dat
         if not schedule.is_working_day:
             return WorkDay(
                 is_working=False,
-                start_time=DEFAULT_START_TIME,
-                end_time=DEFAULT_END_TIME,
+                start_time=SHOP_OPEN_TIME,
+                end_time=SHOP_CLOSE_TIME,
             )
 
         return WorkDay(
             is_working=True,
-            start_time=schedule.start_time or DEFAULT_START_TIME,
-            end_time=schedule.end_time or DEFAULT_END_TIME,
+            start_time=schedule.start_time or SHOP_OPEN_TIME,
+            end_time=schedule.end_time or SHOP_CLOSE_TIME,
         )
 
     pattern = await barber_repo.get_active_pattern(barber_id, target_date)
@@ -48,17 +48,23 @@ async def get_work_day(barber_repo: BarberRepository, barber_id: int, target_dat
 
     return WorkDay(
         is_working=True,
-        start_time=DEFAULT_START_TIME,
-        end_time=DEFAULT_END_TIME,
+        start_time=SHOP_OPEN_TIME,
+        end_time=SHOP_CLOSE_TIME,
     )
 
 async def get_working_dates(barber_repo: BarberRepository, barber_id: int, week_offset: int) -> list[date]:
     today = today_local()
     start_day = today + timedelta(days=week_offset * 7)
+    barber = await barber_repo.get_barber_by_id(barber_id)
+    if barber is None or not barber.can_book_on(start_day):
+        return []
+
     working_dates = []
 
     for i in range(7):
         day = start_day + timedelta(days=i)
+        if not barber.can_book_on(day):
+            break
         work_day = await get_work_day(barber_repo, barber_id, day)
         if work_day.is_working:
             working_dates.append(day)
@@ -92,3 +98,17 @@ async def keep_booked_days_working(barber_repo: BarberRepository, barber_id: int
         kept_dates.append(booked_date)
 
     return kept_dates
+
+async def find_dismissal_date(barber_repo: BarberRepository, barber_id: int, from_date: date, max_days: int = 14) -> date | None:
+    found_working_day = False
+
+    for day_offset in range(max_days + 1):
+        target_date = from_date + timedelta(days=day_offset)
+        work_day = await get_work_day(barber_repo, barber_id, target_date)
+
+        if work_day.is_working:
+            found_working_day = True
+        elif found_working_day:
+            return target_date
+
+    return None

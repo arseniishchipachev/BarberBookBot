@@ -8,3 +8,11 @@ main_reply_kb = ReplyKeyboardMarkup(
     ],
     resize_keyboard=True
 )
+
+RU_WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+
+REASON_MAP = {
+    'client':'‍🚶‍♂️ Клиент с улицы',
+    'break':'☕️ Перерыв / Обед',
+    'tech':'🛠 Технический блок'
+}

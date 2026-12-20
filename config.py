@@ -1,7 +1,9 @@
 import os
 from dataclasses import dataclass, field
-from dotenv import load_dotenv
 from zoneinfo import ZoneInfo
+from datetime import time
+
+from dotenv import load_dotenv
 
 load_dotenv()
 
@@ -10,6 +12,14 @@ def get_admin_ids() -> list[int]:
     if not raw_ids:
         raise RuntimeError("ADMINS_ID не задан в .env")
     return [int(x.strip()) for x in raw_ids.split(",") if x.strip().isdigit()]
+
+def get_shop_hours() -> tuple[time, time]:
+    open_time = time.fromisoformat(os.getenv("SHOP_OPEN", "10:00"))
+    close_time = time.fromisoformat(os.getenv("SHOP_CLOSE", "22:00"))
+    return open_time, close_time
+
+
+SHOP_OPEN_TIME, SHOP_CLOSE_TIME = get_shop_hours()
 
 @dataclass
 class DbConfig:
